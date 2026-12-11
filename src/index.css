@@ -1,0 +1,453 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #F7F6F3;
+  --color-rail: #F2F0EC;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #FAF9F7;
+  --color-ink: #141417;
+  --color-ink-muted: #52525B;
+  --color-ink-subtle: #71717A;
+  --color-line: #E6E4DF;
+  --color-line-strong: #CFCBC3;
+  --color-accent: #0F766E;
+  --color-accent-soft: #F0FDFA;
+  --color-danger: #B91C1C;
+  --color-danger-soft: #FEF2F2;
+  --color-warn: #B45309;
+  --color-warn-soft: #FFFBEB;
+  --color-ok: #15803D;
+
+  --font-display: "Plus Jakarta Sans", sans-serif;
+  --font-body: "Public Sans", "Plus Jakarta Sans", sans-serif;
+  --font-label: "Public Sans", "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --text-page-title: 27px;
+  --text-page-title--line-height: 33px;
+  --text-page-title--letter-spacing: -0.025em;
+  --text-page-title--font-weight: 700;
+
+  --text-section-title: 16px;
+  --text-section-title--line-height: 22px;
+  --text-section-title--letter-spacing: -0.015em;
+  --text-section-title--font-weight: 600;
+
+  --text-kpi: 29px;
+  --text-kpi--line-height: 35px;
+  --text-kpi--letter-spacing: -0.025em;
+  --text-kpi--font-weight: 600;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 21px;
+  --text-body-md--font-weight: 400;
+
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 19px;
+  --text-body-sm--font-weight: 400;
+
+  --text-label-md: 13.5px;
+  --text-label-md--line-height: 19px;
+  --text-label-md--font-weight: 500;
+
+  --text-label-sm: 12px;
+  --text-label-sm--line-height: 17px;
+  --text-label-sm--font-weight: 500;
+
+  --text-mono-sm: 12.5px;
+  --text-mono-sm--line-height: 17px;
+  --text-mono-sm--font-weight: 500;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+#app-sidebar[data-collapsed="true"]:hover #logo-icon-brand,
+#app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-brand {
+  opacity: 0;
+  transform: scale(0.72) rotate(-12deg);
+}
+
+#app-sidebar[data-collapsed="true"]:hover #logo-icon-expand,
+#app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-expand {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+#app-sidebar[data-collapsed="true"]:hover #sidebar-logo-btn {
+  background-color: #FFFFFF;
+  color: #1A1A1D;
+  border-color: #E2DDD5;
+}
+
+/* =========================================================
+   Compass Editorial Motion System
+   Calm, high-craft exponential easing (cubic-bezier(0.16, 1, 0.3, 1))
+   ========================================================= */
+
+@keyframes compassFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes compassFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes compassDrawerIn {
+  0% {
+    opacity: 0.4;
+    transform: translateX(100%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes compassToastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes compassDrawStroke {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes compassBarGrowX {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes compassBarRiseY {
+  0% {
+    transform: scaleY(0);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes compassCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes compassPulseRing {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(21, 128, 61, 0.55);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 6px rgba(21, 128, 61, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(21, 128, 61, 0);
+  }
+}
+
+@keyframes compassFloatSoft {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes compassTypingDot {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.animate-page-enter {
+  animation: compassFadeUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-stagger-1 {
+  animation: compassFadeUp 440ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
+}
+.animate-stagger-2 {
+  animation: compassFadeUp 460ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
+}
+.animate-stagger-3 {
+  animation: compassFadeUp 480ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+.animate-stagger-4 {
+  animation: compassFadeUp 500ms cubic-bezier(0.16, 1, 0.3, 1) 190ms both;
+}
+
+.animate-backdrop-in {
+  animation: compassFadeIn 220ms ease-out both;
+}
+
+.animate-drawer-in {
+  animation: compassDrawerIn 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: compassToastIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-step-in {
+  animation: compassFadeUp 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-msg-in {
+  animation: compassFadeUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-check-pop {
+  animation: compassCheckPop 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-draw-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: compassDrawStroke 950ms cubic-bezier(0.22, 1, 0.36, 1) 120ms forwards;
+}
+
+.animate-draw-line-fast {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: compassDrawStroke 680ms cubic-bezier(0.22, 1, 0.36, 1) 80ms forwards;
+}
+
+.animate-area-fade {
+  animation: compassFadeIn 750ms ease-out 260ms both;
+}
+
+.animate-bar-x {
+  transform-origin: left center;
+  animation: compassBarGrowX 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-bar-y {
+  transform-origin: center bottom;
+  transform-box: fill-box;
+  animation: compassBarRiseY 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sync-pulse {
+  animation: compassPulseRing 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-float-soft {
+  animation: compassFloatSoft 2.8s ease-in-out infinite;
+}
+
+.typing-dot {
+  animation: compassTypingDot 1.2s ease-in-out infinite;
+}
+.typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes compassDropdownIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes compassDropdownInUp {
+  0% {
+    opacity: 0;
+    transform: translateY(calc(-100% + 4px)) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-100%) scale(1);
+  }
+}
+
+.animate-dropdown-in {
+  transform-origin: top center;
+  animation: compassDropdownIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-dropdown-in-up {
+  transform-origin: bottom center;
+  animation: compassDropdownInUp 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes compassTickerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes compassBeaconRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.animate-ticker-in {
+  animation: compassTickerIn 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-beacon-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassBeaconRing 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes compassCalmSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-compass-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassCalmSpin 1.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.animate-compass-needle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassCalmSpin 3.6s linear infinite;
+}
+
+.editorial-card {
+  transition: border-color 180ms ease, box-shadow 220ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.editorial-card:hover {
+  border-color: #CFCBC3;
+  box-shadow: 0 8px 24px -14px rgba(20, 20, 23, 0.14);
+}
+
+.btn-tactile {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+.btn-tactile:active {
+  transform: scale(0.975);
+}
+
+/* Warm-stone editorial form controls & scrollbars */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #141417;
+  cursor: pointer;
+}
+
+::selection {
+  background-color: rgba(15, 118, 110, 0.15);
+  color: #141417;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #CFCBC3 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #DAD6CE;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #B8B2A7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+

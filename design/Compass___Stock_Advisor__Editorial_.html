@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compass — Stock Advisor (Editorial)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'canvas': '#F7F6F3',
+            'rail': '#F2F0EC',
+            'surface': '#FFFFFF',
+            'surface-muted': '#FAF9F7',
+            'ink': '#18181B',
+            'ink-muted': '#636369',
+            'ink-subtle': '#8A8A91',
+            'line': '#E6E4DF',
+            'line-strong': '#D5D2CB',
+            'accent': '#0F766E',
+            'accent-soft': '#F0FDFA',
+            'danger': '#B91C1C',
+            'danger-soft': '#FEF2F2',
+            'warn': '#B45309',
+            'warn-soft': '#FFFBEB',
+            'ok': '#15803D',
+          },
+          fontFamily: {
+            'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+            'body': ['"Inter"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+          fontSize: {
+            'page-title': ['26px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'section-title': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+            'kpi': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+            'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+            'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+            'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+            'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+          },
+          borderRadius: {
+            'sm': '4px',
+            'md': '8px',
+            'lg': '10px',
+            'full': '9999px',
+          }
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    #app-sidebar[data-collapsed="true"]:hover #logo-icon-brand,
+    #app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-brand {
+      opacity: 0;
+      transform: scale(0.72) rotate(-12deg);
+    }
+    #app-sidebar[data-collapsed="true"]:hover #logo-icon-expand,
+    #app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-expand {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+    }
+    #app-sidebar[data-collapsed="true"]:hover #sidebar-logo-btn {
+      background-color: #FFFFFF;
+      color: #1A1A1D;
+      border-color: #E2DDD5;
+    }
+  </style>
+</head>
+<body class="bg-surface text-ink font-body antialiased">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Warm Stone Left Navigation Rail (232px -> 68px Collapsible) -->
+    <aside id="app-sidebar" class="w-full lg:w-[232px] shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:min-h-screen lg:fixed lg:top-0 lg:bottom-0 lg:left-0 lg:z-20 transition-[width] duration-200">
+      <div id="sidebar-top" class="p-5 flex flex-col gap-7">
+        <!-- Brand + Collapse Toggle (ChatGPT-style logo-to-toggle on collapsed hover) -->
+        <div id="sidebar-brand-row" class="flex items-center justify-between gap-2 px-1">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button
+              id="sidebar-logo-btn"
+              type="button"
+              aria-label="Compass"
+              aria-expanded="true"
+              class="relative w-7 h-7 rounded-md bg-ink text-surface border border-transparent flex items-center justify-center shrink-0 transition-colors duration-200 cursor-default"
+            >
+              <span id="logo-icon-brand" class="material-symbols-outlined text-[16px] transition-all duration-200 opacity-100 scale-100" aria-hidden="true">explore</span>
+              <span id="logo-icon-expand" class="material-symbols-outlined text-[16px] absolute inset-0 flex items-center justify-center transition-all duration-200 opacity-0 scale-75 rotate-12 pointer-events-none" aria-hidden="true">dock_to_left</span>
+            </button>
+            <div class="sidebar-label min-w-0">
+              <div class="font-display text-label-md text-ink" data-design-text-token="label-md">Compass</div>
+              <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">ABC Electronics</div>
+            </div>
+          </div>
+          <button
+            id="sidebar-toggle"
+            type="button"
+            aria-label="Collapse sidebar"
+            aria-expanded="true"
+            title="Collapse sidebar"
+            class="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink hover:bg-surface border border-transparent hover:border-line transition-colors shrink-0"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">dock_to_right</span>
+          </button>
+        </div>
+
+        <!-- Clean Navigation -->
+        <nav aria-label="Primary" class="flex flex-row lg:flex-col gap-1 overflow-x-auto">
+          <a href="../home-dashboard-v3/CompassHomeEditorial.html" title="Home" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">home</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Home</span>
+          </a>
+          <a href="../insights-editorial/CompassInsightsEditorial.html" title="Insights" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">bar_chart</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Insights</span>
+          </a>
+          <a href="../recommendations-editorial/CompassRecommendationsEditorial.html" title="Recommendations" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">inventory_2</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Recommendations</span>
+          </a>
+          <a href="CompassAdvisorEditorial.html" aria-current="page" title="Stock Advisor" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md bg-surface border border-line text-ink font-label text-label-md shrink-0">
+            <span class="material-symbols-outlined text-[18px] text-ink shrink-0" aria-hidden="true">forum</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Stock Advisor</span>
+          </a>
+        </nav>
+
+        <!-- Sync Status -->
+        <div id="sidebar-sync" class="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-surface-muted border border-line">
+          <span class="w-1.5 h-1.5 rounded-full bg-ok shrink-0"></span>
+          <span class="sidebar-label font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">Oct 2026 · 10m ago</span>
+        </div>
+      </div>
+
+      <!-- Pinned User Footer -->
+      <div id="sidebar-footer" class="p-4 border-t border-line flex items-center justify-between gap-2">
+        <a href="../profile-editorial/CompassProfileEditorial.html" title="Profile &amp; Settings" class="flex items-center gap-2.5 min-w-0 hover:opacity-80 transition-opacity">
+          <div class="w-8 h-8 rounded-full bg-surface border border-line text-ink flex items-center justify-center font-label text-label-sm shrink-0" data-design-text-token="label-sm">ZS</div>
+          <div class="sidebar-label min-w-0">
+            <div class="font-label text-label-md text-ink" data-design-text-token="label-md">Zisan Shaikh</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Owner · Admin</div>
+          </div>
+        </a>
+        <button
+          type="button"
+          aria-label="Notifications"
+          class="sidebar-label relative inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface border border-line text-ink-muted hover:text-ink transition-colors shrink-0"
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+          <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Editorial Workspace -->
+    <main id="app-main" class="flex-1 min-w-0 lg:ml-[232px] bg-surface transition-[margin] duration-200">
+      <div id="app-container" class="max-w-[1080px] mx-auto px-6 lg:px-10 py-8 flex flex-col gap-7">
+
+        <!-- Calm Editorial Header -->
+        <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 class="font-display text-page-title text-ink" data-design-text-token="page-title">Stock Advisor</h1>
+            <p class="font-body text-body-md text-ink-muted text-pretty" data-design-text-token="body-md">
+              Ask plain-English questions about your stockouts, supplier price hikes, and reorder plan.
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2.5 shrink-0">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-surface-muted border border-line font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-ok"></span>
+              Oct 2026 Data
+            </span>
+            <button
+              id="clear-chat-btn"
+              type="button"
+              class="inline-flex items-center justify-center px-3 py-1.5 rounded-md border border-line bg-surface text-ink-muted hover:text-ink hover:bg-canvas font-label text-label-md transition-colors"
+            >
+              <span data-design-text-token="label-md">Reset Chat</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Asymmetric 2-Column Workspace: Conversation (8 cols) + Suggested Questions & Key Signals (4 cols) -->
+        <section aria-label="Stock Advisor workspace" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- Left: Plain-English Conversation Card -->
+          <div class="lg:col-span-8 border border-line rounded-lg bg-surface flex flex-col">
+            <!-- Card Header -->
+            <div class="px-6 py-4 border-b border-line flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-7 h-7 rounded-md bg-rail border border-line text-ink flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">explore</span>
+                </div>
+                <div>
+                  <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Compass Stock Advisor</h2>
+                  <p class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Grounded in ABC Electronics · Oct 2026 upload</p>
+                </div>
+              </div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-accent-soft text-accent font-label text-label-sm" data-design-text-token="label-sm">Ready</span>
+            </div>
+
+            <!-- Message Thread -->
+            <div id="chat-thread" class="p-6 flex flex-col gap-5">
+
+              <!-- Advisor Welcome Message -->
+              <div class="flex flex-col gap-3 bg-surface-muted border border-line rounded-lg p-4">
+                <div class="flex items-center gap-2">
+                  <span class="font-label text-label-sm text-accent" data-design-text-token="label-sm">Compass Advisor</span>
+                  <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">· Oct 2026</span>
+                </div>
+                <p class="font-body text-body-md text-ink text-pretty" data-design-text-token="body-md">
+                  Hello Zisan. I can explain what changed in your Oct 2026 upload, which items need reordering first, and where supplier costs went up. What would you like to check?
+                </p>
+                <div class="flex flex-wrap gap-2 pt-1">
+                  <button type="button" class="prompt-chip px-3 py-1.5 rounded-md bg-surface border border-line text-ink font-label text-label-sm hover:border-ink transition-colors" data-prompt="Which products are at risk of stockout?" data-design-text-token="label-sm">Which products are at risk of stockout?</button>
+                  <button type="button" class="prompt-chip px-3 py-1.5 rounded-md bg-surface border border-line text-ink font-label text-label-sm hover:border-ink transition-colors" data-prompt="Suggest reorder quantities" data-design-text-token="label-sm">Suggest reorder quantities</button>
+                  <button type="button" class="prompt-chip px-3 py-1.5 rounded-md bg-surface border border-line text-ink font-label text-label-sm hover:border-ink transition-colors" data-prompt="Why did sales increase in June?" data-design-text-token="label-sm">Why did sales increase in June?</button>
+                  <button type="button" class="prompt-chip px-3 py-1.5 rounded-md bg-surface border border-line text-ink font-label text-label-sm hover:border-ink transition-colors" data-prompt="How can I reduce slow-moving stock?" data-design-text-token="label-sm">How can I reduce slow-moving stock?</button>
+                </div>
+              </div>
+
+              <!-- User Question -->
+              <div class="flex justify-end">
+                <div class="max-w-[85%] px-4 py-2.5 rounded-lg bg-ink text-surface font-body text-body-md" data-design-text-token="body-md">
+                  Which products are at risk of stockout?
+                </div>
+              </div>
+
+              <!-- Advisor Structured Answer with Complete Embedded Table -->
+              <div class="flex flex-col gap-3.5 bg-surface-muted border border-line rounded-lg p-4">
+                <div class="flex items-center gap-2">
+                  <span class="font-label text-label-sm text-accent" data-design-text-token="label-sm">Compass Advisor</span>
+                  <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">· 15-day forecast</span>
+                </div>
+                <p class="font-body text-body-md text-ink text-pretty" data-design-text-token="body-md">
+                  Based on your current stock and 15-day sales velocity, <strong>8 products</strong> are at risk of running out. Here are the 4 most urgent items to reorder first:
+                </p>
+
+                <div class="border border-line rounded-md overflow-x-auto bg-surface">
+                  <table class="w-full text-left border-collapse">
+                    <thead class="bg-surface-muted border-b border-line">
+                      <tr>
+                        <th scope="col" class="pl-3.5 pr-2 py-2.5 font-label text-label-sm text-ink-muted">
+                          <span data-design-text-token="label-sm">Product</span>
+                        </th>
+                        <th scope="col" class="px-2 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">
+                          <span data-design-text-token="label-sm">Current Stock</span>
+                        </th>
+                        <th scope="col" class="px-2 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">
+                          <span data-design-text-token="label-sm">15d Demand</span>
+                        </th>
+                        <th scope="col" class="px-2 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                          <span data-design-text-token="label-sm">Days Left</span>
+                        </th>
+                        <th scope="col" class="pl-2 pr-3.5 py-2.5 font-label text-label-sm text-ink-muted text-right">
+                          <span data-design-text-token="label-sm">Action</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-line">
+                      <tr class="hover:bg-surface-muted transition-colors">
+                        <td class="pl-3.5 pr-2 py-2.5 font-label text-label-md text-ink" data-design-text-token="label-md">Copper Wire 1.5mm</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-danger text-right tabular-nums" data-design-text-token="mono-sm">0</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">45</td>
+                        <td class="px-2 py-2.5">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-danger-soft text-danger font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Out of stock</span>
+                        </td>
+                        <td class="pl-2 pr-3.5 py-2.5 text-right">
+                          <button type="button" class="advisor-reorder px-2.5 py-1 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap" data-design-text-token="label-sm">Reorder</button>
+                        </td>
+                      </tr>
+                      <tr class="hover:bg-surface-muted transition-colors">
+                        <td class="pl-3.5 pr-2 py-2.5 font-label text-label-md text-ink" data-design-text-token="label-md">LED Bulb 9W</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">4</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">78</td>
+                        <td class="px-2 py-2.5">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-danger-soft text-danger font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">3 days</span>
+                        </td>
+                        <td class="pl-2 pr-3.5 py-2.5 text-right">
+                          <button type="button" class="advisor-reorder px-2.5 py-1 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap" data-design-text-token="label-sm">Reorder</button>
+                        </td>
+                      </tr>
+                      <tr class="hover:bg-surface-muted transition-colors">
+                        <td class="pl-3.5 pr-2 py-2.5 font-label text-label-md text-ink" data-design-text-token="label-md">Smart Voltage Stabilizer</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">5</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">28</td>
+                        <td class="px-2 py-2.5">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-warn-soft text-warn font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">4 days</span>
+                        </td>
+                        <td class="pl-2 pr-3.5 py-2.5 text-right">
+                          <button type="button" class="advisor-reorder px-2.5 py-1 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap" data-design-text-token="label-sm">Reorder</button>
+                        </td>
+                      </tr>
+                      <tr class="hover:bg-surface-muted transition-colors">
+                        <td class="pl-3.5 pr-2 py-2.5 font-label text-label-md text-ink" data-design-text-token="label-md">Dual-Band Wi-Fi Router</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">6</td>
+                        <td class="px-2 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums" data-design-text-token="mono-sm">36</td>
+                        <td class="px-2 py-2.5">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-warn-soft text-warn font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">5 days</span>
+                        </td>
+                        <td class="pl-2 pr-3.5 py-2.5 text-right">
+                          <button type="button" class="advisor-reorder px-2.5 py-1 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap" data-design-text-token="label-sm">Reorder</button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+                  Ordering these 4 items first covers 72% of your immediate lost-sales risk (₹ 1,28,200 total order value).
+                </p>
+              </div>
+
+            </div>
+
+            <!-- Composer Bar -->
+            <form id="advisor-form" class="p-4 border-t border-line bg-surface-muted rounded-b-lg flex items-center gap-2.5">
+              <button
+                type="button"
+                aria-label="Attach inventory file"
+                class="inline-flex items-center justify-center w-9 h-9 rounded-md border border-line bg-surface text-ink-muted hover:text-ink transition-colors shrink-0"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">attach_file</span>
+              </button>
+              <input
+                id="advisor-input"
+                type="text"
+                placeholder="Ask anything about your inventory, suppliers, or reorders..."
+                aria-label="Ask Stock Advisor"
+                class="flex-1 min-w-0 px-3.5 py-2 rounded-md border border-line bg-surface font-body text-body-md text-ink placeholder:text-ink-muted focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+              <button
+                type="submit"
+                class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 transition-opacity shrink-0"
+              >
+                <span data-design-text-token="label-md">Ask</span>
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+              </button>
+            </form>
+          </div>
+
+          <!-- Right: Suggested Questions + Key Signals -->
+          <aside aria-label="Suggested questions and signals" class="lg:col-span-4 flex flex-col gap-6">
+
+            <!-- Suggested Questions -->
+            <div class="border border-line rounded-lg bg-surface p-5 flex flex-col gap-3.5">
+              <div class="flex flex-col gap-0.5">
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Suggested Questions</h2>
+                <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Try these to get started.</p>
+              </div>
+
+              <div class="flex flex-col gap-2">
+                <button type="button" class="prompt-chip w-full text-left px-3.5 py-2.5 rounded-md border border-line bg-surface hover:bg-surface-muted hover:border-line-strong transition-colors flex items-center justify-between gap-2" data-prompt="Which products had a supplier price hike?">
+                  <span class="font-label text-label-sm text-ink" data-design-text-token="label-sm">Which products had a supplier price hike?</span>
+                  <span class="material-symbols-outlined text-[16px] text-ink-muted shrink-0" aria-hidden="true">chevron_right</span>
+                </button>
+                <button type="button" class="prompt-chip w-full text-left px-3.5 py-2.5 rounded-md border border-line bg-surface hover:bg-surface-muted hover:border-line-strong transition-colors flex items-center justify-between gap-2" data-prompt="Which products should I reorder this week?">
+                  <span class="font-label text-label-sm text-ink" data-design-text-token="label-sm">Which products should I reorder this week?</span>
+                  <span class="material-symbols-outlined text-[16px] text-ink-muted shrink-0" aria-hidden="true">chevron_right</span>
+                </button>
+                <button type="button" class="prompt-chip w-full text-left px-3.5 py-2.5 rounded-md border border-line bg-surface hover:bg-surface-muted hover:border-line-strong transition-colors flex items-center justify-between gap-2" data-prompt="Why did sales increase in June?">
+                  <span class="font-label text-label-sm text-ink" data-design-text-token="label-sm">Why did sales increase in June?</span>
+                  <span class="material-symbols-outlined text-[16px] text-ink-muted shrink-0" aria-hidden="true">chevron_right</span>
+                </button>
+                <button type="button" class="prompt-chip w-full text-left px-3.5 py-2.5 rounded-md border border-line bg-surface hover:bg-surface-muted hover:border-line-strong transition-colors flex items-center justify-between gap-2" data-prompt="How can I reduce my slow-moving stock?">
+                  <span class="font-label text-label-sm text-ink" data-design-text-token="label-sm">How can I reduce my slow-moving stock?</span>
+                  <span class="material-symbols-outlined text-[16px] text-ink-muted shrink-0" aria-hidden="true">chevron_right</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Key Signals -->
+            <div class="border border-line rounded-lg bg-surface p-5 flex flex-col gap-3.5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Key Signals</h2>
+                <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">Last 30 days</span>
+              </div>
+
+              <div class="flex flex-col gap-2.5">
+                <div class="bg-surface-muted border border-line rounded-md p-3.5 flex flex-col gap-1">
+                  <span class="font-label text-label-md text-danger" data-design-text-token="label-md">8 products may run out of stock</span>
+                  <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Based on current stock and 15-day demand.</span>
+                </div>
+                <div class="bg-surface-muted border border-line rounded-md p-3.5 flex flex-col gap-1">
+                  <span class="font-label text-label-md text-ok" data-design-text-token="label-md">Sales expected to rise 18%</span>
+                  <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Forecasted for next month from recent trends.</span>
+                </div>
+                <div class="bg-surface-muted border border-line rounded-md p-3.5 flex flex-col gap-1">
+                  <span class="font-label text-label-md text-accent" data-design-text-token="label-md">Release ₹ 18,060 in cash</span>
+                  <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">By clearing excess stock across 3 slow SKUs.</span>
+                </div>
+              </div>
+            </div>
+
+          </aside>
+
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var thread = document.getElementById('chat-thread');
+      var form = document.getElementById('advisor-form');
+      var input = document.getElementById('advisor-input');
+      var clearBtn = document.getElementById('clear-chat-btn');
+      var chips = document.querySelectorAll('.prompt-chip');
+
+      var answers = {
+        'Which products had a supplier price hike?':
+          '3 SKUs saw supplier cost increases in Oct 2026 (+9% average): Desktop UPS 600VA (+11.5% from APC Power), Switch Board 6M (+8.2%), and Copper Wire 1.5mm (+7.4%).',
+        'Which products should I reorder this week?':
+          'Start with Copper Wire 1.5mm (60 units · ₹ 25,200), LED Bulb 9W (120 units · ₹ 12,000), Smart Voltage Stabilizer (40 units · ₹ 34,000), and Dual-Band Wi-Fi Router (60 units · ₹ 57,000).',
+        'Why did sales increase in June?':
+          'June sales rose 18% to ₹ 1,88,000 driven by Power & Backup (+32% category share) and a 25% demand jump in LED Bulb 9W and Dual-Band Wi-Fi Routers.',
+        'How can I reduce slow-moving stock?':
+          'You have ₹ 18,060 tied up in 3 slow-moving SKUs (led by 16A Smart Plug at 94 units / 68 days cover). A 10–15% bundle discount releases that cash for fast-moving stockouts.'
+      };
+
+      function appendExchange(question) {
+        if (!question || !thread) return;
+        var userWrap = document.createElement('div');
+        userWrap.className = 'flex justify-end';
+        var userBubble = document.createElement('div');
+        userBubble.className = 'max-w-[85%] px-4 py-2.5 rounded-lg bg-ink text-surface font-body text-body-md';
+        userBubble.textContent = question;
+        userWrap.appendChild(userBubble);
+        thread.appendChild(userWrap);
+
+        var replyWrap = document.createElement('div');
+        replyWrap.className = 'flex flex-col gap-2 bg-surface-muted border border-line rounded-lg p-4';
+        var meta = document.createElement('div');
+        meta.className = 'font-label text-label-sm text-accent';
+        meta.textContent = 'Compass Advisor · Just now';
+        var body = document.createElement('p');
+        body.className = 'font-body text-body-md text-ink text-pretty';
+        body.textContent = answers[question] || 'Based on your Oct 2026 inventory data, 8 SKUs need urgent reordering (₹ 3,39,950) and 3 slow-moving SKUs can release ₹ 18,060 in working capital.';
+        replyWrap.appendChild(meta);
+        replyWrap.appendChild(body);
+        thread.appendChild(replyWrap);
+      }
+
+      chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          appendExchange(chip.getAttribute('data-prompt'));
+        });
+      });
+
+      if (form) {
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var q = (input.value || '').trim();
+          if (!q) return;
+          appendExchange(q);
+          input.value = '';
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          var children = Array.prototype.slice.call(thread.children);
+          children.forEach(function (child, idx) {
+            if (idx > 0) child.remove();
+          });
+        });
+      }
+
+      document.querySelectorAll('.advisor-reorder').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (btn.getAttribute('data-done') === 'true') {
+            btn.setAttribute('data-done', 'false');
+            btn.textContent = 'Reorder';
+            btn.classList.remove('bg-accent');
+            btn.classList.add('bg-ink');
+          } else {
+            btn.setAttribute('data-done', 'true');
+            btn.textContent = 'Queued ✓';
+            btn.classList.remove('bg-ink');
+            btn.classList.add('bg-accent');
+          }
+        });
+      });
+      // Interactive 1-Click Collapsible Sidebar (ChatGPT-style logo-to-toggle)
+      var sidebar = document.getElementById('app-sidebar');
+      var main = document.getElementById('app-main');
+      var container = document.getElementById('app-container');
+      var toggleBtn = document.getElementById('sidebar-toggle');
+      var logoBtn = document.getElementById('sidebar-logo-btn');
+      var topBox = document.getElementById('sidebar-top');
+      var brandRow = document.getElementById('sidebar-brand-row');
+      var syncBox = document.getElementById('sidebar-sync');
+      var footerBox = document.getElementById('sidebar-footer');
+      var labels = document.querySelectorAll('.sidebar-label');
+      var navLinks = document.querySelectorAll('.sidebar-nav-link');
+      var collapsed = false;
+
+      function applySidebarState() {
+        if (!sidebar || !toggleBtn || !logoBtn) return;
+        if (collapsed) {
+          sidebar.setAttribute('data-collapsed', 'true');
+          sidebar.classList.remove('lg:w-[232px]');
+          sidebar.classList.add('lg:w-[68px]');
+          main.classList.remove('lg:ml-[232px]');
+          main.classList.add('lg:ml-[68px]');
+          container.classList.remove('max-w-[1080px]');
+          container.classList.add('max-w-[1220px]');
+          topBox.classList.remove('p-5');
+          topBox.classList.add('p-3');
+          brandRow.classList.remove('justify-between', 'px-1');
+          brandRow.classList.add('justify-center');
+          toggleBtn.classList.add('lg:hidden');
+          logoBtn.classList.remove('w-7', 'h-7', 'cursor-default');
+          logoBtn.classList.add('w-8', 'h-8', 'cursor-pointer');
+          logoBtn.setAttribute('aria-expanded', 'false');
+          logoBtn.setAttribute('aria-label', 'Open sidebar');
+          logoBtn.setAttribute('title', 'Open sidebar');
+          syncBox.classList.remove('px-3');
+          syncBox.classList.add('px-0', 'justify-center');
+          footerBox.classList.remove('p-4', 'justify-between');
+          footerBox.classList.add('p-3', 'justify-center');
+          labels.forEach(function (el) { el.classList.add('lg:hidden'); });
+          navLinks.forEach(function (el) { el.classList.remove('px-3'); el.classList.add('lg:px-0', 'lg:justify-center'); });
+        } else {
+          sidebar.removeAttribute('data-collapsed');
+          sidebar.classList.remove('lg:w-[68px]');
+          sidebar.classList.add('lg:w-[232px]');
+          main.classList.remove('lg:ml-[68px]');
+          main.classList.add('lg:ml-[232px]');
+          container.classList.remove('max-w-[1220px]');
+          container.classList.add('max-w-[1080px]');
+          topBox.classList.remove('p-3');
+          topBox.classList.add('p-5');
+          brandRow.classList.remove('justify-center');
+          brandRow.classList.add('justify-between', 'px-1');
+          toggleBtn.classList.remove('lg:hidden');
+          logoBtn.classList.remove('w-8', 'h-8', 'cursor-pointer');
+          logoBtn.classList.add('w-7', 'h-7', 'cursor-default');
+          logoBtn.setAttribute('aria-expanded', 'true');
+          logoBtn.setAttribute('aria-label', 'Compass');
+          logoBtn.removeAttribute('title');
+          syncBox.classList.remove('px-0', 'justify-center');
+          syncBox.classList.add('px-3');
+          footerBox.classList.remove('p-3', 'justify-center');
+          footerBox.classList.add('p-4', 'justify-between');
+          labels.forEach(function (el) { el.classList.remove('lg:hidden'); });
+          navLinks.forEach(function (el) { el.classList.remove('lg:px-0', 'lg:justify-center'); el.classList.add('px-3'); });
+        }
+      }
+
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          collapsed = true;
+          applySidebarState();
+        });
+      }
+      if (logoBtn) {
+        logoBtn.addEventListener('click', function () {
+          if (collapsed) {
+            collapsed = false;
+            applySidebarState();
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

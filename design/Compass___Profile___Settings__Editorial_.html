@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compass — Profile &amp; Settings (Editorial)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'canvas': '#F9F8F6',
+            'rail': '#F4F1EC',
+            'surface': '#FFFFFF',
+            'surface-muted': '#FAF9F7',
+            'ink': '#1A1A1D',
+            'ink-muted': '#636369',
+            'ink-subtle': '#8A8A91',
+            'line': '#E2DDD5',
+            'line-strong': '#CFC8BE',
+            'accent': '#0F766E',
+            'accent-soft': '#ECFDF5',
+            'danger': '#B91C1C',
+            'danger-soft': '#FEF2F2',
+            'warn': '#B45309',
+            'warn-soft': '#FFFBEB',
+            'ok': '#15803D',
+          },
+          fontFamily: {
+            'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+            'body': ['"Inter"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+          fontSize: {
+            'page-title': ['26px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'section-title': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+            'kpi': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+            'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+            'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+            'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+            'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+          },
+          borderRadius: {
+            'sm': '4px',
+            'md': '8px',
+            'lg': '10px',
+            'full': '9999px',
+          }
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    #app-sidebar[data-collapsed="true"]:hover #logo-icon-brand,
+    #app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-brand {
+      opacity: 0;
+      transform: scale(0.72) rotate(-12deg);
+    }
+    #app-sidebar[data-collapsed="true"]:hover #logo-icon-expand,
+    #app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-expand {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+    }
+    #app-sidebar[data-collapsed="true"]:hover #sidebar-logo-btn {
+      background-color: #FFFFFF;
+      color: #1A1A1D;
+      border-color: #E2DDD5;
+    }
+  </style>
+</head>
+<body class="bg-surface text-ink font-body antialiased">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Warm Stone Left Navigation Rail (232px -> 68px Collapsible) -->
+    <aside id="app-sidebar" class="w-full lg:w-[232px] shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:min-h-screen lg:fixed lg:top-0 lg:bottom-0 lg:left-0 lg:z-20 transition-[width] duration-200">
+      <div id="sidebar-top" class="p-5 flex flex-col gap-7">
+        <!-- Brand + Collapse Toggle (ChatGPT-style logo-to-toggle on collapsed hover) -->
+        <div id="sidebar-brand-row" class="flex items-center justify-between gap-2 px-1">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button
+              id="sidebar-logo-btn"
+              type="button"
+              aria-label="Compass"
+              aria-expanded="true"
+              class="relative w-7 h-7 rounded-md bg-ink text-surface border border-transparent flex items-center justify-center shrink-0 transition-colors duration-200 cursor-default"
+            >
+              <span id="logo-icon-brand" class="material-symbols-outlined text-[16px] transition-all duration-200 opacity-100 scale-100" aria-hidden="true">explore</span>
+              <span id="logo-icon-expand" class="material-symbols-outlined text-[16px] absolute inset-0 flex items-center justify-center transition-all duration-200 opacity-0 scale-75 rotate-12 pointer-events-none" aria-hidden="true">dock_to_left</span>
+            </button>
+            <div class="sidebar-label min-w-0">
+              <div class="font-display text-label-md text-ink font-semibold" data-design-text-token="label-md">Compass</div>
+              <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">ABC Electronics</div>
+            </div>
+          </div>
+          <button
+            id="sidebar-toggle"
+            type="button"
+            aria-label="Collapse sidebar"
+            aria-expanded="true"
+            title="Collapse sidebar"
+            class="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink hover:bg-surface border border-transparent hover:border-line transition-colors shrink-0"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">dock_to_right</span>
+          </button>
+        </div>
+
+        <!-- Clean Navigation -->
+        <nav aria-label="Primary" class="flex flex-row lg:flex-col gap-1 overflow-x-auto">
+          <a href="../home-dashboard-v3/CompassHomeEditorial.html" title="Home" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">home</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Home</span>
+          </a>
+          <a href="../insights-editorial/CompassInsightsEditorial.html" title="Insights" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">bar_chart</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Insights</span>
+          </a>
+          <a href="../recommendations-editorial/CompassRecommendationsEditorial.html" title="Recommendations" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">inventory_2</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Recommendations</span>
+          </a>
+          <a href="../advisor-editorial/CompassAdvisorEditorial.html" title="Stock Advisor" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">forum</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Stock Advisor</span>
+          </a>
+        </nav>
+
+        <!-- Sync Status -->
+        <div id="sidebar-sync" class="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-surface-muted border border-line">
+          <span class="w-1.5 h-1.5 rounded-full bg-ok shrink-0"></span>
+          <span class="sidebar-label font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">Oct 2026 · 10m ago</span>
+        </div>
+      </div>
+
+      <!-- Pinned User Footer (Active Profile) -->
+      <div id="sidebar-footer" class="p-4 border-t border-line flex items-center justify-between gap-2 bg-surface-muted">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-full bg-ink text-surface flex items-center justify-center font-label text-label-sm shrink-0" data-design-text-token="label-sm">ZS</div>
+          <div class="sidebar-label min-w-0">
+            <div class="font-label text-label-md text-ink" data-design-text-token="label-md">Zisan Shaikh</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Owner · Admin</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Notifications"
+          class="sidebar-label relative inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface border border-line text-ink-muted hover:text-ink transition-colors shrink-0"
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+          <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Editorial Workspace -->
+    <main id="app-main" class="flex-1 min-w-0 lg:ml-[232px] bg-surface transition-[margin] duration-200">
+      <div id="app-container" class="max-w-[1080px] mx-auto px-6 lg:px-10 py-8 flex flex-col gap-7">
+
+        <!-- Calm Editorial Header -->
+        <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-line pb-5">
+          <div class="flex flex-col gap-1">
+            <h1 class="font-display text-page-title text-ink" data-design-text-token="page-title">Profile &amp; Settings</h1>
+            <p class="font-body text-body-md text-ink-muted text-pretty" data-design-text-token="body-md">
+              Manage your personal information, business details, and workspace preferences.
+            </p>
+          </div>
+        </header>
+
+        <!-- Asymmetric Settings Layout: Sub-nav (3 cols) + Cards Grid (9 cols) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- Left Settings Sub-Nav -->
+          <aside aria-label="Account sections" class="lg:col-span-3 border border-line rounded-lg bg-surface p-2 flex flex-col gap-1">
+            <button type="button" data-settings-tab="all" class="settings-tab flex items-center gap-2.5 px-3 py-2 rounded-md bg-rail text-ink font-label text-label-md text-left">
+              <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">person</span>
+              <span data-design-text-token="label-md">Profile</span>
+            </button>
+            <button type="button" data-settings-tab="company" class="settings-tab flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md text-left transition-colors">
+              <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">domain</span>
+              <span data-design-text-token="label-md">Company</span>
+            </button>
+            <button type="button" data-settings-tab="preferences" class="settings-tab flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md text-left transition-colors">
+              <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">tune</span>
+              <span data-design-text-token="label-md">Preferences</span>
+            </button>
+            <div class="h-px bg-line my-1"></div>
+            <a href="../login-editorial/CompassLoginEditorial.html" class="flex items-center gap-2.5 px-3 py-2 rounded-md text-danger hover:bg-danger-soft font-label text-label-md transition-colors">
+              <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">logout</span>
+              <span data-design-text-token="label-md">Logout</span>
+            </a>
+          </aside>
+
+          <!-- Right Settings Cards (2-Column Editorial Grid) -->
+          <div class="lg:col-span-9 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+
+            <!-- Personal Information Card -->
+            <section class="settings-card border border-line rounded-lg bg-surface p-5 flex flex-col gap-5 h-full" data-section="profile">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Personal Information</h2>
+                  <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Update your account details.</p>
+                </div>
+                <button type="button" class="edit-toggle-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface hover:bg-surface-muted font-label text-label-sm text-ink transition-colors shrink-0">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">edit</span>
+                  <span data-design-text-token="label-sm">Edit</span>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-3.5 pb-4 border-b border-line">
+                <div class="w-12 h-12 rounded-full bg-rail border border-line text-ink flex items-center justify-center font-display text-section-title shrink-0">ZS</div>
+                <div class="min-w-0">
+                  <div class="font-display text-label-md text-ink font-semibold" data-design-text-token="label-md">Zisan Shaikh</div>
+                  <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Owner · Admin</div>
+                  <div class="font-mono text-mono-sm text-ink-muted truncate" data-design-text-token="mono-sm">zisan.shaikh@example.com</div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Full Name</label>
+                  <input type="text" value="Zisan Shaikh" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Email Address</label>
+                  <input type="email" value="zisan.shaikh@example.com" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Phone Number</label>
+                  <input type="tel" value="+91 98765 43210" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-mono text-mono-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Role</label>
+                  <select disabled class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                    <option selected>Admin</option>
+                    <option>Manager</option>
+                    <option>Viewer</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="flex items-end gap-2.5 pt-1 mt-auto">
+                <div class="flex-1 min-w-0 flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Password</label>
+                  <input type="password" value="••••••••••" readonly class="w-full px-3 py-2 rounded-md border border-line bg-surface-muted font-mono text-mono-sm text-ink">
+                </div>
+                <button type="button" class="px-3 py-2 rounded-md border border-line bg-surface hover:bg-surface-muted font-label text-label-sm text-ink transition-colors shrink-0">
+                  <span data-design-text-token="label-sm">Change Password</span>
+                </button>
+              </div>
+            </section>
+
+            <!-- Company Information Card -->
+            <section class="settings-card border border-line rounded-lg bg-surface p-5 flex flex-col gap-5 h-full" data-section="company">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Company Information</h2>
+                  <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Manage your business details.</p>
+                </div>
+                <button type="button" class="edit-toggle-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface hover:bg-surface-muted font-label text-label-sm text-ink transition-colors shrink-0">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">edit</span>
+                  <span data-design-text-token="label-sm">Edit</span>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-3.5 pb-4 border-b border-line">
+                <div class="w-12 h-12 rounded-lg bg-rail border border-line text-accent flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">storefront</span>
+                </div>
+                <div class="min-w-0">
+                  <div class="font-display text-label-md text-ink font-semibold" data-design-text-token="label-md">ABC Electronics</div>
+                  <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Electronics &amp; Appliances Retail</div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Company Name</label>
+                  <input type="text" value="ABC Electronics" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Business Type</label>
+                  <select disabled class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                    <option selected>Electronics &amp; Appliances</option>
+                    <option>Wholesale Distribution</option>
+                    <option>General Retail</option>
+                  </select>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">GST Number</label>
+                  <input type="text" value="22AAAAA0000A1Z5" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-mono text-mono-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Business Phone</label>
+                  <input type="tel" value="+91 98765 43210" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-mono text-mono-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1 mt-auto">
+                <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Address</label>
+                <input type="text" value="123, Market Road, Ahmedabad, Gujarat – 380001, India" readonly class="editable-field px-3 py-2 rounded-md border border-line bg-surface-muted font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+              </div>
+            </section>
+
+            <!-- Preferences Card -->
+            <section class="settings-card md:col-span-2 border border-line rounded-lg bg-surface p-5 flex flex-col gap-4 h-full" data-section="preferences">
+              <div>
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Preferences</h2>
+                <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Set your workspace defaults.</p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Default View</label>
+                  <select class="px-3 py-2 rounded-md border border-line bg-surface font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                    <option selected>Home</option>
+                    <option>Insights</option>
+                    <option>Recommendations</option>
+                    <option>Stock Advisor</option>
+                  </select>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Date Format</label>
+                  <select class="px-3 py-2 rounded-md border border-line bg-surface font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                    <option selected>DD MMM YYYY</option>
+                    <option>DD/MM/YYYY</option>
+                    <option>YYYY-MM-DD</option>
+                  </select>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Time Zone</label>
+                  <select class="px-3 py-2 rounded-md border border-line bg-surface font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                    <option selected>(GMT+05:30) India</option>
+                    <option>(GMT+00:00) UTC</option>
+                  </select>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Language</label>
+                  <select class="px-3 py-2 rounded-md border border-line bg-surface font-body text-body-sm text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none">
+                    <option selected>English</option>
+                    <option>Hindi</option>
+                    <option>Gujarati</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+          </div>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Edit toggle on Personal & Company cards
+      document.querySelectorAll('.edit-toggle-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var card = btn.closest('.settings-card');
+          var isEditing = btn.getAttribute('data-editing') === 'true';
+          var fields = card.querySelectorAll('.editable-field');
+          fields.forEach(function (field) {
+            if (field.tagName === 'SELECT') {
+              field.disabled = isEditing;
+            } else {
+              field.readOnly = isEditing;
+            }
+            field.classList.toggle('bg-surface-muted', isEditing);
+            field.classList.toggle('bg-surface', !isEditing);
+          });
+          btn.setAttribute('data-editing', isEditing ? 'false' : 'true');
+          btn.querySelector('span:last-child').textContent = isEditing ? 'Edit' : 'Save';
+        });
+      });
+
+      // Sub-nav section highlight/filter
+      var tabBtns = document.querySelectorAll('.settings-tab');
+      var cards = document.querySelectorAll('.settings-card');
+      tabBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var target = btn.getAttribute('data-settings-tab');
+          tabBtns.forEach(function (t) {
+            t.classList.remove('bg-rail', 'text-ink');
+            t.classList.add('text-ink-muted');
+          });
+          btn.classList.add('bg-rail', 'text-ink');
+          btn.classList.remove('text-ink-muted');
+          cards.forEach(function (c) {
+            if (target === 'all' || c.getAttribute('data-section') === target) {
+              c.classList.remove('hidden');
+            } else {
+              c.classList.add('hidden');
+            }
+          });
+        });
+      });
+
+      // Interactive 1-Click Collapsible Sidebar (ChatGPT-style logo-to-toggle)
+      var sidebar = document.getElementById('app-sidebar');
+      var main = document.getElementById('app-main');
+      var container = document.getElementById('app-container');
+      var toggleBtn = document.getElementById('sidebar-toggle');
+      var logoBtn = document.getElementById('sidebar-logo-btn');
+      var topBox = document.getElementById('sidebar-top');
+      var brandRow = document.getElementById('sidebar-brand-row');
+      var syncBox = document.getElementById('sidebar-sync');
+      var footerBox = document.getElementById('sidebar-footer');
+      var labels = document.querySelectorAll('.sidebar-label');
+      var navLinks = document.querySelectorAll('.sidebar-nav-link');
+      var collapsed = false;
+
+      function applySidebarState() {
+        if (!sidebar || !toggleBtn || !logoBtn) return;
+        if (collapsed) {
+          sidebar.setAttribute('data-collapsed', 'true');
+          sidebar.classList.remove('lg:w-[232px]');
+          sidebar.classList.add('lg:w-[68px]');
+          main.classList.remove('lg:ml-[232px]');
+          main.classList.add('lg:ml-[68px]');
+          container.classList.remove('max-w-[1080px]');
+          container.classList.add('max-w-[1220px]');
+          topBox.classList.remove('p-5');
+          topBox.classList.add('p-3');
+          brandRow.classList.remove('justify-between', 'px-1');
+          brandRow.classList.add('justify-center');
+          toggleBtn.classList.add('lg:hidden');
+          logoBtn.classList.remove('w-7', 'h-7', 'cursor-default');
+          logoBtn.classList.add('w-8', 'h-8', 'cursor-pointer');
+          logoBtn.setAttribute('aria-expanded', 'false');
+          logoBtn.setAttribute('aria-label', 'Open sidebar');
+          logoBtn.setAttribute('title', 'Open sidebar');
+          syncBox.classList.remove('px-3');
+          syncBox.classList.add('px-0', 'justify-center');
+          footerBox.classList.remove('p-4', 'justify-between');
+          footerBox.classList.add('p-3', 'justify-center');
+          labels.forEach(function (el) { el.classList.add('lg:hidden'); });
+          navLinks.forEach(function (el) { el.classList.remove('px-3'); el.classList.add('lg:px-0', 'lg:justify-center'); });
+        } else {
+          sidebar.removeAttribute('data-collapsed');
+          sidebar.classList.remove('lg:w-[68px]');
+          sidebar.classList.add('lg:w-[232px]');
+          main.classList.remove('lg:ml-[68px]');
+          main.classList.add('lg:ml-[232px]');
+          container.classList.remove('max-w-[1220px]');
+          container.classList.add('max-w-[1080px]');
+          topBox.classList.remove('p-3');
+          topBox.classList.add('p-5');
+          brandRow.classList.remove('justify-center');
+          brandRow.classList.add('justify-between', 'px-1');
+          toggleBtn.classList.remove('lg:hidden');
+          logoBtn.classList.remove('w-8', 'h-8', 'cursor-pointer');
+          logoBtn.classList.add('w-7', 'h-7', 'cursor-default');
+          logoBtn.setAttribute('aria-expanded', 'true');
+          logoBtn.setAttribute('aria-label', 'Compass');
+          logoBtn.removeAttribute('title');
+          syncBox.classList.remove('px-0', 'justify-center');
+          syncBox.classList.add('px-3');
+          footerBox.classList.remove('p-3', 'justify-center');
+          footerBox.classList.add('p-4', 'justify-between');
+          labels.forEach(function (el) { el.classList.remove('lg:hidden'); });
+          navLinks.forEach(function (el) { el.classList.remove('lg:px-0', 'lg:justify-center'); el.classList.add('px-3'); });
+        }
+      }
+
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          collapsed = true;
+          applySidebarState();
+        });
+      }
+      if (logoBtn) {
+        logoBtn.addEventListener('click', function () {
+          if (collapsed) {
+            collapsed = false;
+            applySidebarState();
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

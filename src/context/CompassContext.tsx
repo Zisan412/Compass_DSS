@@ -1,0 +1,698 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { ImportLoadingOverlay } from '../components/ImportLoadingOverlay';
+import {
+  INITIAL_ACTIVITIES,
+  INITIAL_ADVISOR_MESSAGES,
+  INITIAL_COMPANY,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_PREFERENCES,
+  INITIAL_SKUS,
+  INITIAL_USER,
+  formatINR,
+} from '../data/compassDemoData';
+import type {
+  ActivityEvent,
+  AdvisorMessage,
+  CompanyProfile,
+  NotificationItem,
+  RouteId,
+  SkuItem,
+  UserProfile,
+  WorkspacePreferences,
+} from '../types/compass';
+
+interface StoredState {
+  isAuthenticated: boolean;
+  isDemoCleared: boolean;
+  lastUploadLabel: string;
+  skus: SkuItem[];
+  activities: ActivityEvent[];
+  notifications: NotificationItem[];
+  user: UserProfile;
+  company: CompanyProfile;
+  preferences: WorkspacePreferences;
+}
+
+const STORAGE_KEY = 'compass_editorial_state_v1';
+
+const ROUTE_TO_HASH: Record<RouteId, string> = {
+  home: '#/',
+  insights: '#/insights',
+  recommendations: '#/recommendations',
+  advisor: '#/advisor',
+  profile: '#/profile',
+  upload: '#/upload',
+  login: '#/login',
+  signup: '#/signup',
+};
+
+function parseRouteFromHash(): RouteId {
+  const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
+  if (hash === 'insights') return 'insights';
+  if (hash === 'recommendations') return 'recommendations';
+  if (hash === 'advisor') return 'advisor';
+  if (hash === 'profile') return 'profile';
+  if (hash === 'upload') return 'upload';
+  if (hash === 'login') return 'login';
+  if (hash === 'signup') return 'signup';
+  return 'home';
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function loadInitialState(): StoredState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredState>;
+      return {
+        isAuthenticated: parsed.isAuthenticated ?? true,
+        isDemoCleared: parsed.isDemoCleared ?? false,
+        lastUploadLabel: parsed.lastUploadLabel || 'Oct 2026 · 10m ago',
+        skus: Array.isArray(parsed.skus) ? parsed.skus : INITIAL_SKUS,
+        activities: Array.isArray(parsed.activities) ? parsed.activities : INITIAL_ACTIVITIES,
+        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : INITIAL_NOTIFICATIONS,
+        user: parsed.user || INITIAL_USER,
+        company: parsed.company || INITIAL_COMPANY,
+        preferences: parsed.preferences || INITIAL_PREFERENCES,
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return {
+    isAuthenticated: true,
+    isDemoCleared: false,
+    lastUploadLabel: 'Oct 2026 · 10m ago',
+    skus: INITIAL_SKUS,
+    activities: INITIAL_ACTIVITIES,
+    notifications: INITIAL_NOTIFICATIONS,
+    user: INITIAL_USER,
+    company: INITIAL_COMPANY,
+    preferences: INITIAL_PREFERENCES,
+  };
+}
+
+interface CompassContextValue {
+  route: RouteId;
+  navigate: (to: RouteId) => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
+  isAuthenticated: boolean;
+  isDemoCleared: boolean;
+  lastUploadLabel: string;
+  skus: SkuItem[];
+  activities: ActivityEvent[];
+  notifications: NotificationItem[];
+  unreadNotificationCount: number;
+  user: UserProfile;
+  company: CompanyProfile;
+  preferences: WorkspacePreferences;
+  advisorMessages: AdvisorMessage[];
+  setAdvisorMessages: React.Dispatch<React.SetStateAction<AdvisorMessage[]>>;
+  resetAdvisorMessages: () => void;
+  importModalOpen: boolean;
+  setImportModalOpen: (open: boolean) => void;
+  drawerSkuId: string | null;
+  drawerInitialQty: number | null;
+  openSkuDrawer: (skuId: string, initialQty?: number) => void;
+  closeSkuDrawer: () => void;
+  confirmSkuAction: (skuId: string, options: { orderQty: number; markCostReviewed?: boolean }) => void;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+  toggleQueuePo: (skuId: string) => void;
+  toggleQueueByProductName: (productName: string) => void;
+  batchQueuePos: (skuIds: string[]) => void;
+  markCostReviewed: (skuId: string) => void;
+  markClearancePlanned: (skuId?: string) => void;
+  clearDemoData: () => void;
+  restoreDemoData: (options?: { skipLoader?: boolean }) => void;
+  importCsvText: (fileName: string, csvText: string) => { count: number; error?: string };
+  markAllNotificationsRead: () => void;
+  updateUserProfile: (patch: Partial<UserProfile>) => void;
+  updateCompanyProfile: (patch: Partial<CompanyProfile>) => void;
+  updatePreferences: (patch: Partial<WorkspacePreferences>) => void;
+  signIn: (email: string) => void;
+  signUp: (payload: { fullName: string; businessName: string; email: string }) => void;
+  logout: () => void;
+}
+
+const CompassContext = createContext<CompassContextValue | null>(null);
+
+export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<StoredState>(() => loadInitialState());
+  const [route, setRoute] = useState<RouteId>(() => {
+    if (typeof window === 'undefined') return 'home';
+    if (!window.location.hash) {
+      const initial = loadInitialState();
+      return initial.isAuthenticated ? initial.preferences.defaultView : 'login';
+    }
+    return parseRouteFromHash();
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [advisorMessages, setAdvisorMessages] = useState<AdvisorMessage[]>(() =>
+    INITIAL_ADVISOR_MESSAGES.map((m) =>
+      m.id === 'adv-welcome'
+        ? {
+            ...m,
+            content: `Hello ${state.user.fullName.split(' ')[0] || 'there'}. I can explain what changed in your Oct 2026 upload, which items need reordering first, and where supplier costs went up. What would you like to check?`,
+          }
+        : m,
+    ),
+  );
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [drawerSkuId, setDrawerSkuId] = useState<string | null>(null);
+  const [drawerInitialQty, setDrawerInitialQty] = useState<number | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  const openSkuDrawer = useCallback((skuId: string, initialQty?: number) => {
+    setDrawerSkuId(skuId);
+    setDrawerInitialQty(typeof initialQty === 'number' ? initialQty : null);
+  }, []);
+
+  const closeSkuDrawer = useCallback(() => {
+    setDrawerSkuId(null);
+    setDrawerInitialQty(null);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [state]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setRoute(parseRouteFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = window.setTimeout(() => setToastMessage(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [toastMessage]);
+
+  const navigate = useCallback((to: RouteId) => {
+    setRoute(to);
+    const targetHash = ROUTE_TO_HASH[to];
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const addActivity = useCallback((description: string) => {
+    setState((prev) => ({
+      ...prev,
+      activities: [{ id: `act-${Date.now()}`, description, timestamp: 'Just now' }, ...prev.activities].slice(0, 8),
+    }));
+  }, []);
+
+  const toggleQueuePo = useCallback(
+    (skuId: string) => {
+      setState((prev) => {
+        const target = prev.skus.find((s) => s.id === skuId);
+        const nextQueued = !target?.queuedPo;
+        const skus = prev.skus.map((s) => (s.id === skuId ? { ...s, queuedPo: nextQueued } : s));
+        const actText = target
+          ? nextQueued
+            ? `Queued PO for ${target.name} (${target.recommendedQty} units)`
+            : `Removed PO draft for ${target.name}`
+          : 'Updated PO queue';
+        return {
+          ...prev,
+          skus,
+          activities: [{ id: `act-${Date.now()}`, description: actText, timestamp: 'Just now' }, ...prev.activities].slice(0, 8),
+        };
+      });
+    },
+    [],
+  );
+
+  const confirmSkuAction = useCallback(
+    (skuId: string, { orderQty, markCostReviewed: shouldReview }: { orderQty: number; markCostReviewed?: boolean }) => {
+      setState((prev) => {
+        const target = prev.skus.find((s) => s.id === skuId);
+        const skus = prev.skus.map((s) =>
+          s.id === skuId
+            ? {
+                ...s,
+                queuedPo: true,
+                recommendedQty: orderQty,
+                estOrderValue: orderQty * s.unitCost,
+                costReviewed: shouldReview ? true : s.costReviewed,
+              }
+            : s,
+        );
+        const actText = target
+          ? shouldReview
+            ? `Reviewed cost hike & queued PO for ${target.name} (${orderQty} units)`
+            : `Confirmed reorder PO for ${target.name} (${orderQty} units)`
+          : 'Confirmed reorder PO';
+        return {
+          ...prev,
+          skus,
+          activities: [{ id: `act-${Date.now()}`, description: actText, timestamp: 'Just now' }, ...prev.activities].slice(0, 8),
+        };
+      });
+    },
+    [],
+  );
+
+  const toggleQueueByProductName = useCallback(
+    (productName: string) => {
+      const found = state.skus.find((s) => s.name.toLowerCase() === productName.toLowerCase());
+      if (found) {
+        toggleQueuePo(found.id);
+      }
+    },
+    [state.skus, toggleQueuePo],
+  );
+
+  const batchQueuePos = useCallback((skuIds: string[]) => {
+    if (skuIds.length === 0) return;
+    setState((prev) => {
+      const selected = prev.skus.filter((s) => skuIds.includes(s.id));
+      const allAlreadyQueued = selected.every((s) => s.queuedPo);
+      const nextVal = !allAlreadyQueued;
+      const skus = prev.skus.map((s) => (skuIds.includes(s.id) ? { ...s, queuedPo: nextVal } : s));
+      const totalVal = selected.reduce((acc, s) => acc + s.estOrderValue, 0);
+      const actText = nextVal
+        ? `Generated ${selected.length} PO drafts (${formatINR(totalVal)})`
+        : `Cleared ${selected.length} queued PO drafts`;
+      return {
+        ...prev,
+        skus,
+        activities: [{ id: `act-${Date.now()}`, description: actText, timestamp: 'Just now' }, ...prev.activities].slice(0, 8),
+      };
+    });
+  }, []);
+
+  const markCostReviewed = useCallback((skuId: string) => {
+    setState((prev) => {
+      const target = prev.skus.find((s) => s.id === skuId);
+      const nextVal = !target?.costReviewed;
+      return {
+        ...prev,
+        skus: prev.skus.map((s) => (s.id === skuId ? { ...s, costReviewed: nextVal } : s)),
+        activities: target
+          ? [
+              {
+                id: `act-${Date.now()}`,
+                description: `${nextVal ? 'Reviewed' : 'Reopened'} supplier cost hike for ${target.name}`,
+                timestamp: 'Just now',
+              },
+              ...prev.activities,
+            ].slice(0, 8)
+          : prev.activities,
+      };
+    });
+  }, []);
+
+  const markClearancePlanned = useCallback((skuId?: string) => {
+    setState((prev) => {
+      const target = skuId ? prev.skus.find((s) => s.id === skuId) : null;
+      const skus = prev.skus.map((s) => {
+        if (skuId && s.id === skuId) return { ...s, clearancePlanned: !s.clearancePlanned };
+        if (!skuId && (s.status === 'overstock' || s.status === 'dead_stock')) {
+          return { ...s, clearancePlanned: true };
+        }
+        return s;
+      });
+      const actText = target
+        ? `Prepared clearance discount plan for ${target.name}`
+        : 'Created clearance plan for 3 slow-moving SKUs (₹ 18,060)';
+      return {
+        ...prev,
+        skus,
+        activities: [{ id: `act-${Date.now()}`, description: actText, timestamp: 'Just now' }, ...prev.activities].slice(0, 8),
+      };
+    });
+  }, []);
+
+  const clearDemoData = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      isDemoCleared: true,
+      skus: [],
+      activities: [],
+      lastUploadLabel: 'No upload yet',
+    }));
+    showToast('Demo inventory cleared. Upload a Tally/CSV file or restore sample data.');
+  }, [showToast]);
+
+  const commitRestoreDemoData = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      isDemoCleared: false,
+      skus: INITIAL_SKUS,
+      activities: INITIAL_ACTIVITIES,
+      notifications: INITIAL_NOTIFICATIONS,
+      lastUploadLabel: 'Oct 2026 · 10m ago',
+    }));
+    showToast('Sample Oct 2026 inventory loaded.');
+  }, [showToast]);
+
+  const restoreDemoData = useCallback(
+    (options?: { skipLoader?: boolean }) => {
+      if (options?.skipLoader) {
+        commitRestoreDemoData();
+        return;
+      }
+      setDemoLoading(true);
+    },
+    [commitRestoreDemoData],
+  );
+
+  const handleDemoLoaderComplete = useCallback(() => {
+    setDemoLoading(false);
+    commitRestoreDemoData();
+  }, [commitRestoreDemoData]);
+
+  const importCsvText = useCallback((fileName: string, csvText: string): { count: number; error?: string } => {
+    const lines = csvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      return { count: 0, error: 'CSV must include a header row and at least one SKU row.' };
+    }
+    const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+    const idx = (keys: string[]) => headers.findIndex((h) => keys.includes(h));
+
+    const nameIdx = idx(['name', 'product', 'item', 'sku_name', 'item_name']);
+    const skuIdx = idx(['sku_code', 'sku', 'code']);
+    const catIdx = idx(['category', 'group']);
+    const supIdx = idx(['supplier', 'vendor']);
+    const leadIdx = idx(['lead_time_days', 'lead_time']);
+    const stockIdx = idx(['current_stock', 'stock', 'qty', 'quantity']);
+    const demandIdx = idx(['demand_15d', 'demand', 'sales_15d']);
+    const costIdx = idx(['unit_cost', 'cost', 'rate', 'price']);
+    const recIdx = idx(['recommended_qty', 'reorder_qty', 'rec_qty']);
+    const statusIdx = idx(['status']);
+
+    if (nameIdx === -1) {
+      return { count: 0, error: 'Could not find a "name" or "product" column in your CSV.' };
+    }
+
+    const parsedSkus: SkuItem[] = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split(',').map((c) => c.trim());
+      const name = cols[nameIdx];
+      if (!name) continue;
+      const skuCode = (skuIdx >= 0 ? cols[skuIdx] : '') || `SKU-${100 + i}`;
+      const category = (catIdx >= 0 ? cols[catIdx] : '') || 'General Electronics';
+      const supplier = (supIdx >= 0 ? cols[supIdx] : '') || 'Primary Supplier';
+      const leadTimeDays = Math.max(1, Number(leadIdx >= 0 ? cols[leadIdx] : 3) || 3);
+      const currentStock = Math.max(0, Number(stockIdx >= 0 ? cols[stockIdx] : 0) || 0);
+      const demand15d = Math.max(1, Number(demandIdx >= 0 ? cols[demandIdx] : 15) || 15);
+      const unitCost = Math.max(1, Number(costIdx >= 0 ? cols[costIdx] : 500) || 500);
+      const rawStatus = (statusIdx >= 0 ? cols[statusIdx]?.toLowerCase() : '') || '';
+
+      let status: SkuItem['status'] = 'in_stock';
+      if (rawStatus === 'out_of_stock' || currentStock === 0) status = 'out_of_stock';
+      else if (rawStatus === 'cost_hike') status = 'cost_hike';
+      else if (rawStatus === 'dead_stock') status = 'dead_stock';
+      else if (rawStatus === 'overstock' || currentStock > demand15d * 3) status = 'overstock';
+      else if (rawStatus === 'low_stock' || currentStock < demand15d * 0.4) status = 'low_stock';
+
+      const recommendedQty =
+        recIdx >= 0 && cols[recIdx] !== ''
+          ? Math.max(0, Number(cols[recIdx]) || 0)
+          : status === 'out_of_stock' || status === 'low_stock' || status === 'cost_hike'
+            ? Math.max(10, Math.round(demand15d * 1.5 - currentStock))
+            : 0;
+
+      const daysLeft = currentStock === 0 ? 0 : Math.max(1, Math.round((currentStock / demand15d) * 15));
+      const daysLeftLabel = currentStock === 0 ? 'Out of stock' : daysLeft >= 60 ? `${daysLeft} days` : `${daysLeft} days`;
+
+      const recType: SkuItem['recType'] =
+        status === 'cost_hike'
+          ? 'hike'
+          : status === 'overstock' || status === 'dead_stock'
+            ? 'overstock'
+            : recommendedQty > 0
+              ? 'reorder'
+              : undefined;
+
+      const urgentType: SkuItem['urgentType'] =
+        status === 'cost_hike'
+          ? 'cost_hike'
+          : status === 'out_of_stock' || status === 'low_stock'
+            ? 'stockout'
+            : undefined;
+
+      parsedSkus.push({
+        id: `csv-${i}-${skuCode.toLowerCase()}`,
+        skuCode,
+        name,
+        category,
+        supplier,
+        leadTimeDays,
+        currentStock,
+        demand15d,
+        daysLeftLabel,
+        status,
+        recType,
+        urgentType,
+        recommendedQty,
+        unitCost,
+        previousCost: status === 'cost_hike' ? Math.round(unitCost * 0.9) : undefined,
+        costChangePct: status === 'cost_hike' ? 11.1 : undefined,
+        marginBeforePct: status === 'cost_hike' ? 18 : undefined,
+        marginAfterPct: status === 'cost_hike' ? 12 : undefined,
+        priority: status === 'out_of_stock' || status === 'low_stock' ? 'High' : status === 'cost_hike' ? 'Medium' : 'Low',
+        reason:
+          status === 'out_of_stock'
+            ? 'Out of stock — lost sales risk'
+            : status === 'low_stock'
+              ? `Stock will run out in ${daysLeft} days`
+              : status === 'cost_hike'
+                ? 'Supplier cost +11.1% hike'
+                : status === 'overstock'
+                  ? `Overstock · ${daysLeft} days cover`
+                  : status === 'dead_stock'
+                    ? 'Dead stock · 60+ days no movement'
+                    : 'Healthy stock cover',
+        estOrderValue: recommendedQty * unitCost,
+        stockValue: currentStock * unitCost,
+        excessValue: status === 'overstock' || status === 'dead_stock' ? Math.round(currentStock * unitCost * 0.65) : 0,
+      });
+    }
+
+    if (parsedSkus.length === 0) {
+      return { count: 0, error: 'No valid product rows found in CSV.' };
+    }
+
+    setState((prev) => ({
+      ...prev,
+      isDemoCleared: false,
+      skus: parsedSkus,
+      lastUploadLabel: `${fileName.slice(0, 14)} · Just now`,
+      activities: [
+        { id: `act-${Date.now()}`, description: `Imported ${parsedSkus.length} SKUs from ${fileName}`, timestamp: 'Just now' },
+        ...prev.activities,
+      ].slice(0, 8),
+    }));
+
+    return { count: parsedSkus.length };
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+    }));
+  }, []);
+
+  const updateUserProfile = useCallback((patch: Partial<UserProfile>) => {
+    setState((prev) => {
+      const nextName = patch.fullName ?? prev.user.fullName;
+      return {
+        ...prev,
+        user: {
+          ...prev.user,
+          ...patch,
+          initials: getInitials(nextName),
+        },
+      };
+    });
+    addActivity('Updated personal profile details');
+  }, [addActivity]);
+
+  const updateCompanyProfile = useCallback((patch: Partial<CompanyProfile>) => {
+    setState((prev) => ({
+      ...prev,
+      company: {
+        ...prev.company,
+        ...patch,
+      },
+    }));
+    addActivity('Updated company business details');
+  }, [addActivity]);
+
+  const updatePreferences = useCallback((patch: Partial<WorkspacePreferences>) => {
+    setState((prev) => ({
+      ...prev,
+      preferences: {
+        ...prev.preferences,
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const signIn = useCallback(
+    (email: string) => {
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: true,
+        isDemoCleared: true,
+        skus: [],
+        activities: [],
+        lastUploadLabel: 'No upload yet',
+        user: {
+          ...prev.user,
+          email: email.trim() || prev.user.email,
+        },
+      }));
+      navigate('home');
+    },
+    [navigate],
+  );
+
+  const signUp = useCallback(
+    ({ fullName, businessName, email }: { fullName: string; businessName: string; email: string }) => {
+      const cleanName = fullName.trim() || INITIAL_USER.fullName;
+      const cleanBusiness = businessName.trim() || INITIAL_COMPANY.name;
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: true,
+        isDemoCleared: true,
+        skus: [],
+        activities: [],
+        lastUploadLabel: 'No upload yet',
+        user: {
+          ...prev.user,
+          fullName: cleanName,
+          initials: getInitials(cleanName),
+          email: email.trim() || prev.user.email,
+        },
+        company: {
+          ...prev.company,
+          name: cleanBusiness,
+        },
+      }));
+      navigate('home');
+    },
+    [navigate],
+  );
+
+  const logout = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: false,
+    }));
+    navigate('login');
+  }, [navigate]);
+
+  const resetAdvisorMessages = useCallback(() => {
+    setAdvisorMessages([
+      {
+        id: 'adv-welcome',
+        role: 'assistant',
+        content: `Hello ${state.user.fullName.split(' ')[0] || 'there'}. I can explain what changed in your Oct 2026 upload, which items need reordering first, and where supplier costs went up. What would you like to check?`,
+        meta: 'Compass Advisor · Oct 2026',
+        showChips: true,
+      },
+    ]);
+  }, [state.user.fullName]);
+
+  const unreadNotificationCount = useMemo(
+    () => state.notifications.filter((n) => !n.read).length,
+    [state.notifications],
+  );
+
+  const value: CompassContextValue = {
+    route,
+    navigate,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    isAuthenticated: state.isAuthenticated,
+    isDemoCleared: state.isDemoCleared,
+    lastUploadLabel: state.lastUploadLabel,
+    skus: state.skus,
+    activities: state.activities,
+    notifications: state.notifications,
+    unreadNotificationCount,
+    user: state.user,
+    company: state.company,
+    preferences: state.preferences,
+    advisorMessages,
+    setAdvisorMessages,
+    resetAdvisorMessages,
+    importModalOpen,
+    setImportModalOpen: (open: boolean) => {
+      if (open) {
+        navigate('upload');
+      } else {
+        setImportModalOpen(false);
+      }
+    },
+    drawerSkuId,
+    drawerInitialQty,
+    openSkuDrawer,
+    closeSkuDrawer,
+    confirmSkuAction,
+    toastMessage,
+    showToast,
+    toggleQueuePo,
+    toggleQueueByProductName,
+    batchQueuePos,
+    markCostReviewed,
+    markClearancePlanned,
+    clearDemoData,
+    restoreDemoData,
+    importCsvText,
+    markAllNotificationsRead,
+    updateUserProfile,
+    updateCompanyProfile,
+    updatePreferences,
+    signIn,
+    signUp,
+    logout,
+  };
+
+  return (
+    <CompassContext.Provider value={value}>
+      {children}
+      <ImportLoadingOverlay
+        open={demoLoading}
+        title="Loading demo data…"
+        fileName="Oct 2026 · Sample Inventory"
+        durationMs={3500}
+        onComplete={handleDemoLoaderComplete}
+      />
+    </CompassContext.Provider>
+  );
+};
+
+export function useCompass(): CompassContextValue {
+  const ctx = useContext(CompassContext);
+  if (!ctx) throw new Error('useCompass must be used within CompassProvider');
+  return ctx;
+}

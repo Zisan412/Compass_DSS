@@ -1,0 +1,619 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compass — Upload Your Data (Editorial)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'canvas': '#F9F8F6',
+            'rail': '#F4F1EC',
+            'surface': '#FFFFFF',
+            'surface-muted': '#FAF9F7',
+            'ink': '#1A1A1D',
+            'ink-muted': '#636369',
+            'ink-subtle': '#8A8A91',
+            'line': '#E2DDD5',
+            'line-strong': '#CFC8BE',
+            'accent': '#0F766E',
+            'accent-soft': '#ECFDF5',
+            'danger': '#B91C1C',
+            'danger-soft': '#FEF2F2',
+            'warn': '#B45309',
+            'warn-soft': '#FFFBEB',
+            'ok': '#15803D',
+          },
+          fontFamily: {
+            'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+            'body': ['"Inter"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+          fontSize: {
+            'page-title': ['26px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'section-title': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+            'kpi': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+            'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+            'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+            'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+            'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+          },
+          borderRadius: {
+            'sm': '4px',
+            'md': '8px',
+            'lg': '10px',
+            'full': '9999px',
+          }
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-rail text-ink font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col items-center justify-center px-4 py-8 lg:px-8" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Centered Editorial Wizard Container -->
+    <main class="w-full max-w-[1040px] bg-surface border border-line rounded-lg flex flex-col">
+
+      <!-- Modal Header -->
+      <header class="px-6 py-5 border-b border-line flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-md bg-ink text-surface flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">upload_file</span>
+          </div>
+          <div class="min-w-0">
+            <h1 class="font-display text-section-title text-ink" data-design-text-token="section-title">Upload Your Data</h1>
+            <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+              Upload your sales, purchase, or inventory data to generate forecasts and reorder recommendations.
+            </p>
+          </div>
+        </div>
+        <a href="../home-dashboard-v3/CompassHomeEditorial.html" aria-label="Close and return to Home" title="Close" class="inline-flex items-center justify-center w-8 h-8 rounded-md border border-transparent hover:border-line hover:bg-surface-muted text-ink-muted hover:text-ink transition-colors shrink-0">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+        </a>
+      </header>
+
+      <!-- Interactive 4-Step Progress Bar -->
+      <nav aria-label="Upload steps" class="px-6 py-4 bg-surface-muted border-b border-line">
+        <ol class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <li>
+            <button type="button" data-step-nav="1" class="step-nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-md bg-surface border border-line text-left">
+              <span class="step-badge w-6 h-6 rounded-full bg-ink text-surface font-mono text-mono-sm flex items-center justify-center shrink-0">1</span>
+              <span class="step-text font-label text-label-md text-ink" data-design-text-token="label-md">Upload Files</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" data-step-nav="2" class="step-nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-md border border-transparent hover:bg-surface text-left transition-colors">
+              <span class="step-badge w-6 h-6 rounded-full bg-rail text-ink-muted font-mono text-mono-sm flex items-center justify-center shrink-0">2</span>
+              <span class="step-text font-label text-label-md text-ink-muted" data-design-text-token="label-md">Preview &amp; Clean</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" data-step-nav="3" class="step-nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-md border border-transparent hover:bg-surface text-left transition-colors">
+              <span class="step-badge w-6 h-6 rounded-full bg-rail text-ink-muted font-mono text-mono-sm flex items-center justify-center shrink-0">3</span>
+              <span class="step-text font-label text-label-md text-ink-muted" data-design-text-token="label-md">Confirm &amp; Process</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" data-step-nav="4" class="step-nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-md border border-transparent hover:bg-surface text-left transition-colors">
+              <span class="step-badge w-6 h-6 rounded-full bg-rail text-ink-muted font-mono text-mono-sm flex items-center justify-center shrink-0">4</span>
+              <span class="step-text font-label text-label-md text-ink-muted" data-design-text-token="label-md">Complete</span>
+            </button>
+          </li>
+        </ol>
+      </nav>
+
+      <!-- STEP 1: Upload Files -->
+      <section id="step-panel-1" class="step-panel p-6 flex flex-col gap-5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          <!-- Dropzone -->
+          <div id="dropzone" class="lg:col-span-7 border-2 border-dashed border-line-strong rounded-lg bg-surface-muted p-8 flex flex-col items-center justify-center text-center gap-3 cursor-pointer hover:border-ink transition-colors">
+            <div class="w-12 h-12 rounded-full bg-surface border border-line text-accent flex items-center justify-center">
+              <span class="material-symbols-outlined text-[24px]" aria-hidden="true">cloud_upload</span>
+            </div>
+            <div class="flex flex-col gap-1">
+              <div class="font-display text-section-title text-ink" data-design-text-token="section-title">Drag and drop your files here</div>
+              <div class="font-label text-label-md text-accent" data-design-text-token="label-md">or click to browse</div>
+            </div>
+            <p class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">
+              Supported formats: Excel (.xlsx, .xls) and CSV (.csv)
+            </p>
+            <input id="file-input" type="file" multiple accept=".csv,.xlsx,.xls" class="hidden">
+          </div>
+
+          <!-- File Requirements -->
+          <aside class="lg:col-span-5 border border-line rounded-lg bg-surface p-5 flex flex-col justify-between gap-4">
+            <div class="flex flex-col gap-3">
+              <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">description</span>
+                <h2 class="font-display text-label-md text-ink font-semibold" data-design-text-token="label-md">File Requirements</h2>
+              </div>
+              <ul class="flex flex-col gap-2 font-body text-body-sm text-ink-muted">
+                <li class="flex items-start gap-2">
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0"></span>
+                  <span data-design-text-token="body-sm">Excel or CSV files only</span>
+                </li>
+                <li class="flex items-start gap-2">
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0"></span>
+                  <span data-design-text-token="body-sm">Maximum file size: 10 MB per file</span>
+                </li>
+                <li class="flex items-start gap-2">
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0"></span>
+                  <span data-design-text-token="body-sm">You can upload multiple files together</span>
+                </li>
+                <li class="flex items-start gap-2">
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0"></span>
+                  <span data-design-text-token="body-sm">Recommended: Separate files for Sales, Purchase, and Inventory</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 pt-3 border-t border-line">
+              <button type="button" class="inline-flex items-center gap-1.5 font-label text-label-sm text-accent hover:underline">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+                <span data-design-text-token="label-sm">Download CSV Template</span>
+              </button>
+              <button id="load-demo-btn" type="button" class="inline-flex items-center justify-center px-3 py-1.5 rounded-md border border-line bg-surface hover:bg-surface-muted font-label text-label-sm text-ink transition-colors">
+                <span data-design-text-token="label-sm">Load Demo Files</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Uploaded Files Status Bar -->
+        <div id="files-status-bar" class="border border-line rounded-lg bg-surface-muted px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <span id="files-empty-msg" class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+            No files added yet. Drop your Tally/CSV exports above or click <strong class="font-medium text-ink">Load Demo Files</strong> to preview cleaning.
+          </span>
+          <div id="files-loaded-list" class="hidden w-full grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-mono text-mono-sm text-ink truncate" data-design-text-token="mono-sm">sales_oct2026.csv</div>
+                <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">1,420 rows · 184 KB</div>
+              </div>
+              <span class="material-symbols-outlined text-[16px] text-ok shrink-0" aria-hidden="true">check_circle</span>
+            </div>
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-mono text-mono-sm text-ink truncate" data-design-text-token="mono-sm">purchase_oct2026.csv</div>
+                <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">980 rows · 128 KB</div>
+              </div>
+              <span class="material-symbols-outlined text-[16px] text-ok shrink-0" aria-hidden="true">check_circle</span>
+            </div>
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-mono text-mono-sm text-ink truncate" data-design-text-token="mono-sm">stock_oct2026.csv</div>
+                <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">12 SKUs · 14 KB</div>
+              </div>
+              <span class="material-symbols-outlined text-[16px] text-ok shrink-0" aria-hidden="true">check_circle</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: Preview & Clean -->
+      <section id="step-panel-2" class="step-panel hidden p-6 flex flex-col gap-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Data Preview &amp; Cleaning</h2>
+            <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+              Review your data before and after cleaning. Common formatting, duplicate, and naming issues are fixed automatically.
+            </p>
+          </div>
+          <div class="inline-flex items-center rounded-md bg-canvas p-0.5 border border-line shrink-0">
+            <button type="button" data-preview-tab="sales" class="preview-tab px-3 py-1.5 rounded-sm bg-ink text-surface font-label text-label-sm" data-design-text-token="label-sm">Sales Data</button>
+            <button type="button" data-preview-tab="purchase" class="preview-tab px-3 py-1.5 rounded-sm text-ink-muted hover:text-ink font-label text-label-sm" data-design-text-token="label-sm">Purchase Data</button>
+            <button type="button" data-preview-tab="inventory" class="preview-tab px-3 py-1.5 rounded-sm text-ink-muted hover:text-ink font-label text-label-sm" data-design-text-token="label-sm">Inventory Data</button>
+          </div>
+        </div>
+
+        <!-- Side-by-Side Before vs After Tables -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          <!-- Before Cleaning -->
+          <div class="border border-line rounded-lg bg-surface flex flex-col overflow-hidden">
+            <div class="px-4 py-3 bg-surface-muted border-b border-line flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-danger shrink-0"></span>
+                <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Before Cleaning (Raw Data)</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-sm bg-surface border border-line font-mono text-mono-sm text-ink-muted tabular-nums" data-design-text-token="mono-sm">1,420 rows</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="border-b border-line bg-surface-muted">
+                  <tr class="font-label text-label-sm text-ink-muted">
+                    <th class="px-3 py-2">#</th>
+                    <th class="px-3 py-2">Date</th>
+                    <th class="px-3 py-2">Product</th>
+                    <th class="px-3 py-2">Category</th>
+                    <th class="px-3 py-2 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line font-body text-label-sm">
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">1</td>
+                    <td class="px-3 py-2 font-mono text-ink">01-10-2026</td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">led bulb 9w</span></td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">lighting</span></td>
+                    <td class="px-3 py-2 text-right font-mono tabular-nums">1,200</td>
+                  </tr>
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">2</td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-mono">2026/10/01</span></td>
+                    <td class="px-3 py-2 text-ink">LED Bulb 9W</td>
+                    <td class="px-3 py-2 text-ink-muted">Lighting &amp; Electrical</td>
+                    <td class="px-3 py-2 text-right font-mono tabular-nums">1,200</td>
+                  </tr>
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">3</td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-mono">01-10-26</span></td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">Led Bulb 9W &#34;</span></td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">Light.</span></td>
+                    <td class="px-3 py-2 text-right font-mono tabular-nums">1,200</td>
+                  </tr>
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">4</td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-mono">1 Oct 2026</span></td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">LED BULB 9W</span></td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">lighting</span></td>
+                    <td class="px-3 py-2 text-right font-mono tabular-nums">1,200</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- After Cleaning -->
+          <div class="border border-line rounded-lg bg-surface flex flex-col overflow-hidden">
+            <div class="px-4 py-3 bg-surface-muted border-b border-line flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-ok shrink-0"></span>
+                <span class="font-label text-label-md text-ink" data-design-text-token="label-md">After Cleaning (Processed Data)</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-sm bg-accent-soft text-accent font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">1,300 clean rows</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="border-b border-line bg-surface-muted">
+                  <tr class="font-label text-label-sm text-ink-muted">
+                    <th class="px-3 py-2">#</th>
+                    <th class="px-3 py-2">Date</th>
+                    <th class="px-3 py-2">Product</th>
+                    <th class="px-3 py-2">Category</th>
+                    <th class="px-3 py-2 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line font-body text-label-sm">
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">1</td>
+                    <td class="px-3 py-2 font-mono text-ink">01-10-2026</td>
+                    <td class="px-3 py-2 text-ink">LED Bulb 9W</td>
+                    <td class="px-3 py-2 text-ink-muted">Lighting &amp; Electrical</td>
+                    <td class="px-3 py-2 text-right font-mono text-accent tabular-nums">₹ 1,200</td>
+                  </tr>
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">2</td>
+                    <td class="px-3 py-2 font-mono text-ink">01-10-2026</td>
+                    <td class="px-3 py-2 text-ink">LED Bulb 9W</td>
+                    <td class="px-3 py-2 text-ink-muted">Lighting &amp; Electrical</td>
+                    <td class="px-3 py-2 text-right font-mono text-accent tabular-nums">₹ 1,200</td>
+                  </tr>
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">3</td>
+                    <td class="px-3 py-2 font-mono text-ink">01-10-2026</td>
+                    <td class="px-3 py-2 text-ink">LED Bulb 9W</td>
+                    <td class="px-3 py-2 text-ink-muted">Lighting &amp; Electrical</td>
+                    <td class="px-3 py-2 text-right font-mono text-accent tabular-nums">₹ 1,200</td>
+                  </tr>
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-ink-muted">4</td>
+                    <td class="px-3 py-2 font-mono text-ink">01-10-2026</td>
+                    <td class="px-3 py-2 text-ink">LED Bulb 9W</td>
+                    <td class="px-3 py-2 text-ink-muted">Lighting &amp; Electrical</td>
+                    <td class="px-3 py-2 text-right font-mono text-accent tabular-nums">₹ 1,200</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cleaning Summary Strip -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">120</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Duplicate rows removed</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">35</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Missing values filled</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">28</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Date formats corrected</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">14</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Product names standardized</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">9</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Categories standardized</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 3: Confirm & Process -->
+      <section id="step-panel-3" class="step-panel hidden p-6 flex flex-col gap-5">
+        <div>
+          <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Confirm Schema Mapping &amp; DSS Processing</h2>
+          <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+            Verify the columns Compass will use to recalculate safety stock, reorder points, and 30-day demand forecasts.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+          <div class="border border-line rounded-lg bg-surface p-4 flex flex-col justify-between gap-3 h-full">
+            <div>
+              <div class="font-mono text-mono-sm text-accent uppercase" data-design-text-token="mono-sm">Sales File</div>
+              <div class="font-display text-label-md text-ink font-semibold mt-1" data-design-text-token="label-md">sales_oct2026.csv</div>
+              <div class="font-body text-body-sm text-ink-muted mt-0.5" data-design-text-token="body-sm">1,300 clean records validated</div>
+            </div>
+            <div class="flex items-center gap-1.5 font-label text-label-sm text-ok pt-2 border-t border-line" data-design-text-token="label-sm">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+              <span>Schema matched (100%)</span>
+            </div>
+          </div>
+
+          <div class="border border-line rounded-lg bg-surface p-4 flex flex-col justify-between gap-3 h-full">
+            <div>
+              <div class="font-mono text-mono-sm text-accent uppercase" data-design-text-token="mono-sm">Purchase File</div>
+              <div class="font-display text-label-md text-ink font-semibold mt-1" data-design-text-token="label-md">purchase_oct2026.csv</div>
+              <div class="font-body text-body-sm text-ink-muted mt-0.5" data-design-text-token="body-sm">980 records validated</div>
+            </div>
+            <div class="flex items-center gap-1.5 font-label text-label-sm text-ok pt-2 border-t border-line" data-design-text-token="label-sm">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+              <span>Schema matched (100%)</span>
+            </div>
+          </div>
+
+          <div class="border border-line rounded-lg bg-surface p-4 flex flex-col justify-between gap-3 h-full">
+            <div>
+              <div class="font-mono text-mono-sm text-accent uppercase" data-design-text-token="mono-sm">Inventory File</div>
+              <div class="font-display text-label-md text-ink font-semibold mt-1" data-design-text-token="label-md">stock_oct2026.csv</div>
+              <div class="font-body text-body-sm text-ink-muted mt-0.5" data-design-text-token="body-sm">12 SKU records validated</div>
+            </div>
+            <div class="flex items-center gap-1.5 font-label text-label-sm text-ok pt-2 border-t border-line" data-design-text-token="label-sm">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+              <span>Schema matched (100%)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="border border-line rounded-lg bg-surface-muted p-4 flex flex-col gap-3">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">auto_awesome</span>
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">ML Forecasting &amp; DSS Pipeline</span>
+            <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Your cleaned records will pass through 4 automated stages.</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center gap-2 font-label text-label-sm text-ink">
+              <span class="material-symbols-outlined text-[15px] text-ok" aria-hidden="true">check_circle</span>
+              <span>1. Deduplicate &amp; Clean</span>
+            </div>
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center gap-2 font-label text-label-sm text-ink">
+              <span class="material-symbols-outlined text-[15px] text-ok" aria-hidden="true">check_circle</span>
+              <span>2. Outlier Smoothing</span>
+            </div>
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center gap-2 font-label text-label-sm text-ink">
+              <span class="material-symbols-outlined text-[15px] text-ok" aria-hidden="true">check_circle</span>
+              <span>3. ML Demand Forecast</span>
+            </div>
+            <div class="bg-surface border border-line rounded-md px-3 py-2 flex items-center gap-2 font-label text-label-sm text-ink">
+              <span class="material-symbols-outlined text-[15px] text-ok" aria-hidden="true">check_circle</span>
+              <span>4. Risk &amp; EOQ Scoring</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 4: Complete -->
+      <section id="step-panel-4" class="step-panel hidden p-8 flex flex-col items-center text-center gap-5">
+        <div class="w-12 h-12 rounded-full bg-accent-soft text-accent flex items-center justify-center">
+          <span class="material-symbols-outlined text-[26px]" aria-hidden="true">check_circle</span>
+        </div>
+        <div class="max-w-[480px] flex flex-col gap-1.5">
+          <h2 class="font-display text-page-title text-ink" data-design-text-token="page-title">Forecast &amp; Priorities Updated</h2>
+          <p class="font-body text-body-md text-ink-muted text-pretty" data-design-text-token="body-md">
+            Oct 2026 records for ABC Electronics have been cleaned, mapped, and scored across all 12 active SKUs.
+          </p>
+        </div>
+
+        <div class="w-full max-w-[640px] grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">1,300</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Clean sales rows</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-ink tabular-nums" data-design-text-token="section-title">980</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Purchase rows</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-danger tabular-nums" data-design-text-token="section-title">8</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">At-risk SKUs flagged</div>
+          </div>
+          <div class="border border-line rounded-lg bg-surface-muted p-3.5">
+            <div class="font-mono text-section-title text-accent tabular-nums" data-design-text-token="section-title">₹ 3,39,950</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Suggested reorders</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Modal Footer Actions -->
+      <footer class="px-6 py-4 border-t border-line bg-surface-muted flex items-center justify-between gap-3">
+        <a href="../home-dashboard-v3/CompassHomeEditorial.html" class="inline-flex items-center justify-center px-4 py-2 rounded-md border border-line bg-surface hover:bg-canvas font-label text-label-md text-ink transition-colors">
+          <span data-design-text-token="label-md">Cancel</span>
+        </a>
+
+        <div class="flex items-center gap-2.5">
+          <button id="wizard-back-btn" type="button" class="hidden inline-flex items-center justify-center px-4 py-2 rounded-md border border-line bg-surface hover:bg-canvas font-label text-label-md text-ink transition-colors">
+            <span data-design-text-token="label-md">Back</span>
+          </button>
+          <button id="wizard-next-btn" type="button" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 transition-opacity">
+            <span id="wizard-next-label" data-design-text-token="label-md">Next: Preview &amp; Clean</span>
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+          </button>
+        </div>
+      </footer>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var currentStep = 1;
+      var filesLoaded = false;
+
+      var panels = [
+        document.getElementById('step-panel-1'),
+        document.getElementById('step-panel-2'),
+        document.getElementById('step-panel-3'),
+        document.getElementById('step-panel-4')
+      ];
+      var navBtns = document.querySelectorAll('.step-nav-btn');
+      var backBtn = document.getElementById('wizard-back-btn');
+      var nextBtn = document.getElementById('wizard-next-btn');
+      var nextLabel = document.getElementById('wizard-next-label');
+      var loadDemoBtn = document.getElementById('load-demo-btn');
+      var dropzone = document.getElementById('dropzone');
+      var fileInput = document.getElementById('file-input');
+      var emptyMsg = document.getElementById('files-empty-msg');
+      var loadedList = document.getElementById('files-loaded-list');
+
+      function markFilesLoaded() {
+        filesLoaded = true;
+        if (emptyMsg) emptyMsg.classList.add('hidden');
+        if (loadedList) loadedList.classList.remove('hidden');
+      }
+
+      if (dropzone && fileInput) {
+        dropzone.addEventListener('click', function () { fileInput.click(); });
+        fileInput.addEventListener('change', function () {
+          if (fileInput.files && fileInput.files.length > 0) markFilesLoaded();
+        });
+      }
+      if (loadDemoBtn) {
+        loadDemoBtn.addEventListener('click', function () {
+          markFilesLoaded();
+          loadDemoBtn.textContent = 'Demo Files Loaded ✓';
+        });
+      }
+
+      function renderStep(step) {
+        currentStep = step;
+        panels.forEach(function (panel, idx) {
+          if (panel) panel.classList.toggle('hidden', idx + 1 !== step);
+        });
+
+        navBtns.forEach(function (btn) {
+          var s = parseInt(btn.getAttribute('data-step-nav'), 10);
+          var badge = btn.querySelector('.step-badge');
+          var text = btn.querySelector('.step-text');
+          if (s === step) {
+            btn.classList.add('bg-surface', 'border-line');
+            btn.classList.remove('border-transparent');
+            badge.classList.remove('bg-rail', 'text-ink-muted', 'bg-accent', 'text-surface');
+            badge.classList.add('bg-ink', 'text-surface');
+            badge.textContent = String(s);
+            text.classList.remove('text-ink-muted');
+            text.classList.add('text-ink');
+          } else if (s < step) {
+            btn.classList.remove('bg-surface', 'border-line');
+            btn.classList.add('border-transparent');
+            badge.classList.remove('bg-rail', 'text-ink-muted', 'bg-ink');
+            badge.classList.add('bg-accent', 'text-surface');
+            badge.textContent = '✓';
+            text.classList.remove('text-ink-muted');
+            text.classList.add('text-ink');
+          } else {
+            btn.classList.remove('bg-surface', 'border-line');
+            btn.classList.add('border-transparent');
+            badge.classList.remove('bg-ink', 'bg-accent', 'text-surface');
+            badge.classList.add('bg-rail', 'text-ink-muted');
+            badge.textContent = String(s);
+            text.classList.remove('text-ink');
+            text.classList.add('text-ink-muted');
+          }
+        });
+
+        if (backBtn) {
+          backBtn.classList.toggle('hidden', step === 1);
+          if (step === 2) backBtn.querySelector('span').textContent = 'Back to Files';
+          if (step === 3) backBtn.querySelector('span').textContent = 'Back to Preview';
+          if (step === 4) backBtn.querySelector('span').textContent = 'Back to Confirm';
+        }
+
+        if (nextLabel) {
+          if (step === 1) nextLabel.textContent = 'Next: Preview & Clean';
+          if (step === 2) nextLabel.textContent = 'Proceed to Process Data';
+          if (step === 3) nextLabel.textContent = 'Confirm & Run Forecast';
+          if (step === 4) nextLabel.textContent = "Go to Today's Priorities";
+        }
+      }
+
+      navBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          renderStep(parseInt(btn.getAttribute('data-step-nav'), 10));
+        });
+      });
+
+      if (backBtn) {
+        backBtn.addEventListener('click', function () {
+          if (currentStep > 1) renderStep(currentStep - 1);
+        });
+      }
+
+      if (nextBtn) {
+        nextBtn.addEventListener('click', function () {
+          if (currentStep < 4) {
+            if (currentStep === 1 && !filesLoaded) markFilesLoaded();
+            renderStep(currentStep + 1);
+          } else {
+            window.location.href = '../home-dashboard-v3/CompassHomeEditorial.html';
+          }
+        });
+      }
+
+      // Step 2 preview tab switcher
+      document.querySelectorAll('.preview-tab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          document.querySelectorAll('.preview-tab').forEach(function (t) {
+            t.classList.remove('bg-ink', 'text-surface');
+            t.classList.add('text-ink-muted');
+          });
+          tab.classList.add('bg-ink', 'text-surface');
+          tab.classList.remove('text-ink-muted');
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

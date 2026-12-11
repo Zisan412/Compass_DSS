@@ -1,0 +1,315 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useCompass } from '../context/CompassContext';
+import type { RouteId } from '../types/compass';
+import { ImportModal } from './ImportModal';
+import { SkuDecisionDrawer } from './SkuDecisionDrawer';
+
+interface NavItem {
+  id: RouteId;
+  label: string;
+  icon: string;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'home', label: 'Home', icon: 'home' },
+  { id: 'insights', label: 'Insights', icon: 'bar_chart' },
+  { id: 'recommendations', label: 'Recommendations', icon: 'inventory_2' },
+  { id: 'advisor', label: 'Stock Advisor', icon: 'forum' },
+];
+
+export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    route,
+    navigate,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    company,
+    user,
+    lastUploadLabel,
+    notifications,
+    unreadNotificationCount,
+    markAllNotificationsRead,
+    toastMessage,
+  } = useCompass();
+
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [notifOpen]);
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-surface text-ink font-body antialiased">
+      {/* Warm Stone Left Navigation Rail (232px -> 68px Collapsible) */}
+      <aside
+        id="app-sidebar"
+        data-collapsed={sidebarCollapsed ? 'true' : undefined}
+        className={`w-full ${
+          sidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[232px]'
+        } shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:min-h-screen lg:fixed lg:top-0 lg:bottom-0 lg:left-0 lg:z-20 transition-[width] duration-200`}
+      >
+        <div id="sidebar-top" className={`${sidebarCollapsed ? 'p-3' : 'p-5'} flex flex-col gap-7`}>
+          {/* Brand + Collapse Toggle */}
+          <div
+            id="sidebar-brand-row"
+            className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between px-1'} gap-2`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                id="sidebar-logo-btn"
+                type="button"
+                aria-label={sidebarCollapsed ? 'Open sidebar' : 'Compass'}
+                aria-expanded={!sidebarCollapsed}
+                title={sidebarCollapsed ? 'Open sidebar' : undefined}
+                onClick={() => {
+                  if (sidebarCollapsed) setSidebarCollapsed(false);
+                }}
+                className={`relative ${
+                  sidebarCollapsed ? 'w-8 h-8 cursor-pointer' : 'w-7 h-7 cursor-default'
+                } rounded-md bg-ink text-surface border border-transparent flex items-center justify-center shrink-0 transition-colors duration-200`}
+              >
+                <span
+                  id="logo-icon-brand"
+                  className="material-symbols-outlined text-[16px] transition-all duration-200 opacity-100 scale-100"
+                  aria-hidden="true"
+                >
+                  explore
+                </span>
+                <span
+                  id="logo-icon-expand"
+                  className="material-symbols-outlined text-[16px] absolute inset-0 flex items-center justify-center transition-all duration-200 opacity-0 scale-75 rotate-12 pointer-events-none"
+                  aria-hidden="true"
+                >
+                  dock_to_left
+                </span>
+              </button>
+              <div className={`sidebar-label min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                <div className="font-display text-label-md text-ink font-semibold truncate">Compass</div>
+                <div className="font-body text-label-sm text-ink-muted truncate">{company.name}</div>
+              </div>
+            </div>
+            <button
+              id="sidebar-toggle"
+              type="button"
+              aria-label="Collapse sidebar"
+              aria-expanded={!sidebarCollapsed}
+              title="Collapse sidebar"
+              onClick={() => setSidebarCollapsed(true)}
+              className={`${
+                sidebarCollapsed ? 'hidden' : 'hidden lg:inline-flex'
+              } items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink hover:bg-surface border border-transparent hover:border-line transition-colors shrink-0 cursor-pointer`}
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                dock_to_right
+              </span>
+            </button>
+          </div>
+
+          {/* Clean Navigation */}
+          <nav aria-label="Primary" className="flex flex-row lg:flex-col gap-1 overflow-x-auto">
+            {NAV_ITEMS.map((item) => {
+              const active = route === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => navigate(item.id)}
+                  className={`sidebar-nav-link flex items-center gap-2.5 ${
+                    sidebarCollapsed ? 'px-3 lg:px-0 lg:justify-center' : 'px-3'
+                  } py-2 rounded-md font-label text-label-md transition-all shrink-0 whitespace-nowrap text-left cursor-pointer ${
+                    active
+                      ? 'bg-surface border border-line text-ink font-semibold shadow-[0_1px_2px_rgba(20,20,23,0.06)]'
+                      : 'text-ink-muted hover:bg-surface-muted hover:text-ink border border-transparent'
+                  }`}
+                >
+                  <span
+                    className={`material-symbols-outlined text-[18px] shrink-0 ${active ? 'text-ink' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {item.icon}
+                  </span>
+                  <span className={`sidebar-label ${sidebarCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Sync Status */}
+          <button
+            id="sidebar-sync"
+            type="button"
+            onClick={() => navigate('upload')}
+            className={`hidden lg:flex items-center gap-2 ${
+              sidebarCollapsed ? 'px-0 justify-center' : 'px-3'
+            } py-2 rounded-md bg-surface-muted border border-line hover:border-line-strong hover:bg-surface transition-colors cursor-pointer text-left`}
+            title={`${lastUploadLabel} — Upload new data`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-ok animate-sync-pulse shrink-0" />
+            <span
+              className={`sidebar-label font-mono text-mono-sm text-ink-muted truncate ${
+                sidebarCollapsed ? 'lg:hidden' : ''
+              }`}
+            >
+              {lastUploadLabel}
+            </span>
+          </button>
+        </div>
+
+        {/* Pinned User Footer */}
+        <div
+          id="sidebar-footer"
+          ref={notifContainerRef}
+          className={`relative ${
+            sidebarCollapsed ? 'p-3 justify-center' : 'p-4 justify-between'
+          } border-t border-line flex items-center gap-2 ${route === 'profile' ? 'bg-surface-muted' : ''}`}
+        >
+          <button
+            type="button"
+            title="Profile & Settings"
+            onClick={() => navigate('profile')}
+            className="flex items-center gap-2.5 min-w-0 hover:opacity-80 transition-opacity text-left cursor-pointer"
+          >
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center font-label text-label-sm shrink-0 ${
+                route === 'profile' ? 'bg-ink text-surface' : 'bg-surface border border-line text-ink'
+              }`}
+            >
+              {user.initials}
+            </div>
+            <div className={`sidebar-label min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+              <div className="font-label text-label-md text-ink truncate">{user.fullName}</div>
+              <div className="font-body text-label-sm text-ink-muted truncate">Owner · {user.role}</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            aria-label="Notifications"
+            aria-expanded={notifOpen}
+            onClick={() => setNotifOpen((prev) => !prev)}
+            className={`sidebar-label relative inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface border border-line hover:border-line-strong text-ink-muted hover:text-ink transition-colors shrink-0 cursor-pointer ${
+              sidebarCollapsed ? 'lg:hidden' : ''
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              notifications
+            </span>
+            {unreadNotificationCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger" />
+            )}
+          </button>
+
+          {/* Notifications Popover */}
+          {notifOpen && (
+            <div
+              role="dialog"
+              aria-label="Notifications"
+              className="animate-dropdown-in fixed lg:absolute bottom-16 lg:bottom-full left-4 lg:left-3 lg:mb-2 w-80 max-w-[calc(100vw-2rem)] bg-surface border border-line-strong/80 rounded-lg shadow-[0_14px_34px_-10px_rgba(20,20,23,0.16),0_3px_10px_-2px_rgba(20,20,23,0.06)] z-40 p-4 flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
+                <span className="font-display text-label-md text-ink font-semibold">Alerts &amp; Updates</span>
+                <div className="flex items-center gap-2">
+                  {unreadNotificationCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={markAllNotificationsRead}
+                      className="font-label text-label-sm text-accent hover:underline cursor-pointer"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close alerts"
+                    onClick={() => setNotifOpen(false)}
+                    className="text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      close
+                    </span>
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
+                {notifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`p-2.5 rounded-md border ${
+                      n.read ? 'bg-surface border-line' : 'bg-surface-muted border-line-strong'
+                    } flex flex-col gap-0.5`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-label text-label-sm ${
+                          n.severity === 'danger'
+                            ? 'text-danger'
+                            : n.severity === 'warn'
+                              ? 'text-warn'
+                              : 'text-accent'
+                        }`}
+                      >
+                        {n.title}
+                      </span>
+                      <span className="font-mono text-[11px] text-ink-muted">{n.time}</span>
+                    </div>
+                    <p className="font-body text-label-sm text-ink-muted">{n.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Editorial Workspace */}
+      <main
+        id="app-main"
+        className={`flex-1 min-w-0 ${
+          sidebarCollapsed ? 'lg:ml-[68px]' : 'lg:ml-[232px]'
+        } bg-surface transition-[margin] duration-200`}
+      >
+        <div
+          id="app-container"
+          key={route}
+          className={`animate-page-enter ${
+            sidebarCollapsed ? 'max-w-[1220px]' : 'max-w-[1080px]'
+          } mx-auto px-6 lg:px-10 py-8 flex flex-col gap-8`}
+        >
+          {children}
+        </div>
+      </main>
+
+      <ImportModal />
+      <SkuDecisionDrawer />
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-toast-in fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-md bg-ink text-surface font-body text-body-sm shadow-md flex items-center gap-2 border border-line-strong"
+        >
+          <span className="material-symbols-outlined text-[16px] text-accent-soft" aria-hidden="true">
+            check_circle
+          </span>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compass — Sign In (Editorial)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'canvas': '#F9F8F6',
+            'rail': '#F4F1EC',
+            'surface': '#FFFFFF',
+            'surface-muted': '#FAF9F7',
+            'ink': '#1A1A1D',
+            'ink-muted': '#636369',
+            'ink-subtle': '#8A8A91',
+            'line': '#E2DDD5',
+            'line-strong': '#CFC8BE',
+            'accent': '#0F766E',
+            'accent-soft': '#ECFDF5',
+            'danger': '#B91C1C',
+            'danger-soft': '#FEF2F2',
+            'warn': '#B45309',
+            'warn-soft': '#FFFBEB',
+            'ok': '#15803D',
+          },
+          fontFamily: {
+            'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+            'body': ['"Inter"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+          fontSize: {
+            'page-title': ['26px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'section-title': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+            'kpi': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+            'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+            'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+            'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+            'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+          },
+          borderRadius: {
+            'sm': '4px',
+            'md': '8px',
+            'lg': '10px',
+            'full': '9999px',
+          }
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-ink font-body antialiased">
+  <div class="min-h-screen grid grid-cols-1 lg:grid-cols-12">
+
+    <!-- Left Editorial Narrative & Preview Column -->
+    <section aria-label="Compass overview" class="lg:col-span-6 bg-rail border-b lg:border-b-0 lg:border-r border-line px-8 py-10 lg:px-14 lg:py-12 flex flex-col justify-between gap-10">
+      <div class="max-w-[480px] flex flex-col gap-8">
+        <!-- Brand Mark -->
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-md bg-ink text-surface flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">explore</span>
+          </div>
+          <div>
+            <div class="font-display text-label-md text-ink font-semibold" data-design-text-token="label-md">Compass</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Inventory Intelligence</div>
+          </div>
+        </div>
+
+        <!-- Editorial Headline -->
+        <div class="flex flex-col gap-3">
+          <h1 class="font-display text-page-title text-ink text-balance" data-design-text-token="page-title">
+            Turn historical records into <span class="text-accent">clear inventory decisions.</span>
+          </h1>
+          <p class="font-body text-body-md text-ink-muted text-pretty">
+            Forecast demand, identify risks, and get smarter reorder recommendations from your existing Tally or CSV data.
+          </p>
+        </div>
+
+        <!-- 3 Value Pillars -->
+        <ul class="flex flex-col gap-4">
+          <li class="flex items-start gap-3">
+            <div class="w-9 h-9 rounded-md bg-surface border border-line text-accent flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bar_chart</span>
+            </div>
+            <div>
+              <div class="font-label text-label-md text-ink" data-design-text-token="label-md">Forecast</div>
+              <div class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">What demand may come next across your SKUs.</div>
+            </div>
+          </li>
+          <li class="flex items-start gap-3">
+            <div class="w-9 h-9 rounded-md bg-surface border border-line text-warn flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">warning</span>
+            </div>
+            <div>
+              <div class="font-label text-label-md text-ink" data-design-text-token="label-md">Prioritize</div>
+              <div class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Which stockouts and supplier price hikes need attention first.</div>
+            </div>
+          </li>
+          <li class="flex items-start gap-3">
+            <div class="w-9 h-9 rounded-md bg-surface border border-line text-ink flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">inventory_2</span>
+            </div>
+            <div>
+              <div class="font-label text-label-md text-ink" data-design-text-token="label-md">Reorder</div>
+              <div class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Exact quantities, suppliers, and timing in one click.</div>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <!-- Compact Live Snapshot Cards -->
+      <div class="max-w-[480px] grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
+        <div class="bg-surface border border-line rounded-lg p-4 flex flex-col justify-between gap-3 h-full">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Demand Forecast</span>
+            <span class="font-mono text-mono-sm text-accent tabular-nums" data-design-text-token="mono-sm">+28%</span>
+          </div>
+          <svg viewBox="0 0 200 54" class="w-full h-12" role="img" aria-label="6-month demand forecast sparkline">
+            <defs>
+              <linearGradient id="loginSpark" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#1A1A1D" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#1A1A1D" stop-opacity="0.0"/>
+              </linearGradient>
+            </defs>
+            <path d="M 6 44 C 42 40, 68 32, 102 30 C 134 28, 160 18, 194 10 L 194 52 L 6 52 Z" fill="url(#loginSpark)"/>
+            <path d="M 6 44 C 42 40, 68 32, 102 30 C 134 28, 160 18, 194 10" fill="none" stroke="#1A1A1D" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="148" cy="22" r="2.5" fill="#FFFFFF" stroke="#1A1A1D" stroke-width="1.5"/>
+            <circle cx="194" cy="10" r="2.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1"/>
+          </svg>
+          <div class="flex items-center justify-between font-mono text-[10px] text-ink-muted">
+            <span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span>
+          </div>
+        </div>
+
+        <div class="bg-surface border border-line rounded-lg p-4 flex flex-col justify-between gap-2.5 h-full">
+          <div class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Priority Actions</div>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center gap-2 text-body-sm text-ink">
+              <span class="w-1.5 h-1.5 rounded-full bg-accent shrink-0"></span>
+              <span class="truncate" data-design-text-token="body-sm">LED Bulb 9W · 120 units</span>
+            </div>
+            <div class="flex items-center gap-2 text-body-sm text-warn">
+              <span class="w-1.5 h-1.5 rounded-full bg-warn shrink-0"></span>
+              <span class="truncate" data-design-text-token="body-sm">UPS 600VA · +11.5% cost</span>
+            </div>
+          </div>
+          <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">Oct 2026 · Ready</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Sign-In Form Column -->
+    <main class="lg:col-span-6 bg-surface px-8 py-10 lg:px-14 lg:py-12 flex flex-col justify-between">
+      <div class="w-full max-w-[400px] mx-auto my-auto py-8 flex flex-col gap-6">
+        <header class="flex flex-col gap-1">
+          <h2 class="font-display text-page-title text-ink" data-design-text-token="page-title">Welcome back</h2>
+          <p class="font-body text-body-md text-ink-muted" data-design-text-token="body-md">Sign in to continue to Compass.</p>
+        </header>
+
+        <form id="login-form" class="flex flex-col gap-4" onsubmit="event.preventDefault(); window.location.href='../home-dashboard-v3/CompassHomeEditorial.html';">
+          <div class="flex flex-col gap-1.5">
+            <label for="login-email" class="font-label text-label-md text-ink" data-design-text-token="label-md">Email address</label>
+            <div class="relative">
+              <span class="material-symbols-outlined text-[18px] text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">mail</span>
+              <input
+                id="login-email"
+                type="email"
+                value="zisan.shaikh@example.com"
+                required
+                class="w-full pl-10 pr-3 py-2.5 rounded-md border border-line bg-surface font-body text-body-md text-ink placeholder:text-ink-subtle focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label for="login-password" class="font-label text-label-md text-ink" data-design-text-token="label-md">Password</label>
+            <div class="relative">
+              <span class="material-symbols-outlined text-[18px] text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">lock</span>
+              <input
+                id="login-password"
+                type="password"
+                value="Compass@2026"
+                required
+                class="w-full pl-10 pr-10 py-2.5 rounded-md border border-line bg-surface font-body text-body-md text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+              <button
+                id="toggle-login-pw"
+                type="button"
+                aria-label="Toggle password visibility"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink transition-colors"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 pt-0.5">
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked class="w-4 h-4 rounded-sm border-line-strong text-ink focus:ring-ink">
+              <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Remember me</span>
+            </label>
+            <a href="#forgot" class="font-label text-label-sm text-ink-muted hover:text-ink underline underline-offset-4" data-design-text-token="label-sm">Forgot password?</a>
+          </div>
+
+          <button
+            type="submit"
+            class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 transition-opacity mt-1"
+          >
+            <span data-design-text-token="label-md">Sign in</span>
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+          </button>
+
+          <p class="font-body text-body-sm text-ink-muted text-center pt-2" data-design-text-token="body-sm">
+            New to Compass?
+            <a href="../signup-editorial/CompassSignupEditorial.html" class="font-label text-ink hover:text-accent underline underline-offset-4 ml-1">Create an account</a>
+          </p>
+        </form>
+
+        <p class="font-body text-label-sm text-ink-muted text-center text-pretty" data-design-text-token="label-sm">
+          By signing in, you agree to our <a href="#terms" class="text-ink underline underline-offset-2">Terms of Service</a> and <a href="#privacy" class="text-ink underline underline-offset-2">Privacy Policy</a>.
+        </p>
+      </div>
+
+      <div class="text-center font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">
+        Compass · ABC Electronics Workspace
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    (function () {
+      var pwInput = document.getElementById('login-password');
+      var toggleBtn = document.getElementById('toggle-login-pw');
+      if (pwInput && toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          var isPw = pwInput.type === 'password';
+          pwInput.type = isPw ? 'text' : 'password';
+          toggleBtn.querySelector('span').textContent = isPw ? 'visibility_off' : 'visibility';
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

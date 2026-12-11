@@ -1,0 +1,6 @@
+{
+  "name": "Compass",
+  "description": "Turn historical Tally and CSV inventory records into demand forecasts, risk alerts, reorder recommendations, and plain-English stock advice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

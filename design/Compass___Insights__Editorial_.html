@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compass — Insights (Editorial)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'canvas': '#F7F6F3',
+            'rail': '#F2F0EC',
+            'surface': '#FFFFFF',
+            'surface-muted': '#FAF9F7',
+            'ink': '#18181B',
+            'ink-muted': '#636369',
+            'ink-subtle': '#8A8A91',
+            'line': '#E6E4DF',
+            'line-strong': '#D5D2CB',
+            'accent': '#0F766E',
+            'accent-soft': '#F0FDFA',
+            'danger': '#B91C1C',
+            'danger-soft': '#FEF2F2',
+            'warn': '#B45309',
+            'warn-soft': '#FFFBEB',
+            'ok': '#15803D',
+          },
+          fontFamily: {
+            'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+            'body': ['"Inter"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+          fontSize: {
+            'page-title': ['26px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'section-title': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+            'kpi': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+            'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+            'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+            'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+            'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+            'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+          },
+          borderRadius: {
+            'sm': '4px',
+            'md': '8px',
+            'lg': '10px',
+            'full': '9999px',
+          }
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    #app-sidebar[data-collapsed="true"]:hover #logo-icon-brand,
+    #app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-brand {
+      opacity: 0;
+      transform: scale(0.72) rotate(-12deg);
+    }
+    #app-sidebar[data-collapsed="true"]:hover #logo-icon-expand,
+    #app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-expand {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+    }
+    #app-sidebar[data-collapsed="true"]:hover #sidebar-logo-btn {
+      background-color: #FFFFFF;
+      color: #1A1A1D;
+      border-color: #E2DDD5;
+    }
+  </style>
+</head>
+<body class="bg-surface text-ink font-body antialiased">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Warm Stone Left Navigation Rail (232px -> 68px Collapsible) -->
+    <aside id="app-sidebar" class="w-full lg:w-[232px] shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:min-h-screen lg:fixed lg:top-0 lg:bottom-0 lg:left-0 lg:z-20 transition-[width] duration-200">
+      <div id="sidebar-top" class="p-5 flex flex-col gap-7">
+        <!-- Brand + Collapse Toggle (ChatGPT-style logo-to-toggle on collapsed hover) -->
+        <div id="sidebar-brand-row" class="flex items-center justify-between gap-2 px-1">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button
+              id="sidebar-logo-btn"
+              type="button"
+              aria-label="Compass"
+              aria-expanded="true"
+              class="relative w-7 h-7 rounded-md bg-ink text-surface border border-transparent flex items-center justify-center shrink-0 transition-colors duration-200 cursor-default"
+            >
+              <span id="logo-icon-brand" class="material-symbols-outlined text-[16px] transition-all duration-200 opacity-100 scale-100" aria-hidden="true">explore</span>
+              <span id="logo-icon-expand" class="material-symbols-outlined text-[16px] absolute inset-0 flex items-center justify-center transition-all duration-200 opacity-0 scale-75 rotate-12 pointer-events-none" aria-hidden="true">dock_to_left</span>
+            </button>
+            <div class="sidebar-label min-w-0">
+              <div class="font-display text-label-md text-ink font-semibold" data-design-text-token="label-md">Compass</div>
+              <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">ABC Electronics</div>
+            </div>
+          </div>
+          <button
+            id="sidebar-toggle"
+            type="button"
+            aria-label="Collapse sidebar"
+            aria-expanded="true"
+            title="Collapse sidebar"
+            class="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink hover:bg-surface border border-transparent hover:border-line transition-colors shrink-0"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">dock_to_right</span>
+          </button>
+        </div>
+
+        <!-- Clean Navigation -->
+        <nav aria-label="Primary" class="flex flex-row lg:flex-col gap-1 overflow-x-auto">
+          <a href="../home-dashboard-v3/CompassHomeEditorial.html" title="Home" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">home</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Home</span>
+          </a>
+          <a href="CompassInsightsEditorial.html" aria-current="page" title="Insights" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md bg-surface border border-line text-ink font-label text-label-md shrink-0">
+            <span class="material-symbols-outlined text-[18px] text-ink shrink-0" aria-hidden="true">bar_chart</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Insights</span>
+          </a>
+          <a href="../recommendations-editorial/CompassRecommendationsEditorial.html" title="Recommendations" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">inventory_2</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Recommendations</span>
+          </a>
+          <a href="../advisor-editorial/CompassAdvisorEditorial.html" title="Stock Advisor" class="sidebar-nav-link flex items-center gap-2.5 px-3 py-2 rounded-md text-ink-muted hover:bg-surface-muted hover:text-ink font-label text-label-md transition-colors shrink-0">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">forum</span>
+            <span class="sidebar-label" data-design-text-token="label-md">Stock Advisor</span>
+          </a>
+        </nav>
+
+        <!-- Sync Status -->
+        <div id="sidebar-sync" class="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-surface-muted border border-line">
+          <span class="w-1.5 h-1.5 rounded-full bg-ok shrink-0"></span>
+          <span class="sidebar-label font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">Oct 2026 · 10m ago</span>
+        </div>
+      </div>
+
+      <!-- Pinned User Footer -->
+      <div id="sidebar-footer" class="p-4 border-t border-line flex items-center justify-between gap-2">
+        <a href="../profile-editorial/CompassProfileEditorial.html" title="Profile &amp; Settings" class="flex items-center gap-2.5 min-w-0 hover:opacity-80 transition-opacity">
+          <div class="w-8 h-8 rounded-full bg-surface border border-line text-ink flex items-center justify-center font-label text-label-sm shrink-0" data-design-text-token="label-sm">ZS</div>
+          <div class="sidebar-label min-w-0">
+            <div class="font-label text-label-md text-ink" data-design-text-token="label-md">Zisan Shaikh</div>
+            <div class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">Owner · Admin</div>
+          </div>
+        </a>
+        <button
+          type="button"
+          aria-label="Notifications"
+          class="sidebar-label relative inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface border border-line text-ink-muted hover:text-ink transition-colors shrink-0"
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+          <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Editorial Workspace -->
+    <main id="app-main" class="flex-1 min-w-0 lg:ml-[232px] bg-surface transition-[margin] duration-200">
+      <div id="app-container" class="max-w-[1080px] mx-auto px-6 lg:px-10 py-8 flex flex-col gap-8">
+
+        <!-- Calm Editorial Header + Filter Controls -->
+        <header class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 class="font-display text-page-title text-ink" data-design-text-token="page-title">Insights</h1>
+            <p class="font-body text-body-md text-ink-muted" data-design-text-token="body-md">
+              Understand sales performance, category share, and stock movement.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            <select
+              aria-label="Time range"
+              class="pl-3 pr-8 py-1.5 rounded-md border border-line bg-surface font-label text-label-md text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+            >
+              <option selected>Last 6 months</option>
+              <option>Last 3 months</option>
+              <option>Last 12 months</option>
+            </select>
+
+            <select
+              aria-label="Category filter"
+              class="pl-3 pr-8 py-1.5 rounded-md border border-line bg-surface font-label text-label-md text-ink focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+            >
+              <option selected>All Categories</option>
+              <option>Power &amp; Backup</option>
+              <option>Home Appliances</option>
+              <option>Smart Devices</option>
+              <option>Lighting &amp; Electrical</option>
+              <option>Accessories</option>
+            </select>
+
+            <div class="inline-flex items-center rounded-md bg-canvas p-0.5 border border-line" role="tablist" aria-label="Insights view">
+              <button type="button" role="tab" aria-selected="true" class="insight-tab px-2.5 py-1 rounded-sm bg-surface text-ink font-label text-label-sm border border-line" data-tab="all" data-design-text-token="label-sm">All Overview</button>
+              <button type="button" role="tab" aria-selected="false" class="insight-tab px-2.5 py-1 rounded-sm text-ink-muted hover:text-ink font-label text-label-sm border border-transparent" data-tab="sales" data-design-text-token="label-sm">Sales</button>
+              <button type="button" role="tab" aria-selected="false" class="insight-tab px-2.5 py-1 rounded-sm text-ink-muted hover:text-ink font-label text-label-sm border border-transparent" data-tab="purchase" data-design-text-token="label-sm">Purchase</button>
+              <button type="button" role="tab" aria-selected="false" class="insight-tab px-2.5 py-1 rounded-sm text-ink-muted hover:text-ink font-label text-label-sm border border-transparent" data-tab="stock" data-design-text-token="label-sm">Stock</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Clean 4-Metric Strip -->
+        <section aria-label="Performance summary" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-y border-line divide-y sm:divide-y-0 sm:divide-x divide-line">
+          <div class="py-5 sm:pr-6 flex flex-col gap-1">
+            <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Total Sales</span>
+            <span class="font-mono text-kpi text-ink tabular-nums" data-design-text-token="kpi">₹ 8,42,000</span>
+            <span class="font-body text-label-sm text-ok" data-design-text-token="label-sm">↑ 18% vs previous 6 months</span>
+          </div>
+          <div class="py-5 sm:px-6 flex flex-col gap-1">
+            <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Total Purchases</span>
+            <span class="font-mono text-kpi text-ink tabular-nums" data-design-text-token="kpi">₹ 5,27,000</span>
+            <span class="font-body text-label-sm text-accent" data-design-text-token="label-sm">↑ 12% vs previous 6 months</span>
+          </div>
+          <div class="py-5 sm:px-6 flex flex-col gap-1">
+            <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Current Stock Value</span>
+            <span class="font-mono text-kpi text-ink tabular-nums" data-design-text-token="kpi">₹ 1,00,675</span>
+            <span class="font-body text-label-sm text-ink-muted" data-design-text-token="label-sm">12 SKUs · 370 units</span>
+          </div>
+          <div class="py-5 sm:pl-6 flex flex-col gap-1">
+            <span class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Products at Risk</span>
+            <span class="font-mono text-kpi text-ink tabular-nums" data-design-text-token="kpi">8</span>
+            <span class="font-body text-label-sm text-danger" data-design-text-token="label-sm">2 out of stock · 6 low</span>
+          </div>
+        </section>
+
+        <!-- 3-Column Editorial Intelligence Callouts -->
+        <section aria-label="Key takeaways" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="insight-card bg-surface-muted border border-line rounded-lg p-4 flex flex-col justify-between gap-2" data-category="sales">
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-accent" data-design-text-token="label-sm">Sales Intelligence</span>
+                <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">6M</span>
+              </div>
+              <div class="font-display text-section-title text-ink" data-design-text-token="section-title">+18% Growth (6M)</div>
+              <p class="font-body text-body-sm text-ink-muted text-balance" data-design-text-token="body-sm">Top: Power &amp; Backup (32%) · #1 LED Bulb 9W</p>
+            </div>
+            <a href="#top-products" class="font-label text-label-sm text-ink hover:text-accent transition-colors inline-flex items-center gap-1 pt-1" data-design-text-token="label-sm">View top SKUs →</a>
+          </div>
+
+          <div class="insight-card bg-surface-muted border border-line rounded-lg p-4 flex flex-col justify-between gap-2" data-category="purchase">
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-warn" data-design-text-token="label-sm">Purchase Intelligence</span>
+                <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">COST</span>
+              </div>
+              <div class="font-display text-section-title text-ink" data-design-text-token="section-title">3 Price Hike SKUs (+9% avg)</div>
+              <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">Highest hike: Desktop UPS 600VA (+11.5%)</p>
+            </div>
+            <a href="../recommendations-editorial/CompassRecommendationsEditorial.html" class="font-label text-label-sm text-ink hover:text-accent transition-colors inline-flex items-center gap-1 pt-1" data-design-text-token="label-sm">Review 3 price hikes →</a>
+          </div>
+
+          <div class="insight-card bg-surface-muted border border-line rounded-lg p-4 flex flex-col justify-between gap-2" data-category="stock">
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Stock Intelligence</span>
+                <span class="font-mono text-mono-sm text-ink-muted" data-design-text-token="mono-sm">TURN</span>
+              </div>
+              <div class="font-display text-section-title text-ink" data-design-text-token="section-title">4.2x Inventory Turnover</div>
+              <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">₹ 4,625 in 60+ Day Dead Stock · 8 At Risk</p>
+            </div>
+            <a href="../recommendations-editorial/CompassRecommendationsEditorial.html" class="font-label text-label-sm text-ink hover:text-accent transition-colors inline-flex items-center gap-1 pt-1" data-design-text-token="label-sm">See 8 at-risk items →</a>
+          </div>
+        </section>
+
+        <!-- Charts Row 1: Sales Trend + Sales by Category -->
+        <section aria-label="Sales analytics" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Sales Trend Card -->
+          <div class="insight-card border border-line rounded-lg bg-surface p-6 flex flex-col gap-5" data-category="sales purchase">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex flex-col gap-1">
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Sales Trend</h2>
+                <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+                  Sales increased 18% (₹ 7,12,000 → ₹ 8,42,000) with peak growth in May–June
+                </p>
+              </div>
+              <select
+                aria-label="Sales trend period"
+                class="pl-2.5 pr-7 py-1 rounded-md border border-line bg-surface-muted font-label text-label-sm text-ink shrink-0 focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+                <option selected>Last 6 months</option>
+                <option>Last 3 months</option>
+              </select>
+            </div>
+
+            <!-- Legend -->
+            <div class="flex items-center gap-5">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-sm bg-accent shrink-0"></span>
+                <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Sales</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-sm bg-ink shrink-0"></span>
+                <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Purchase</span>
+              </div>
+            </div>
+
+            <!-- Grouped Bar Chart SVG (Jan-Jun) -->
+            <div class="w-full">
+              <svg viewBox="0 0 460 210" class="w-full h-auto overflow-visible" role="img" aria-label="Monthly sales and purchase trend from January to June">
+                <!-- Horizontal Gridlines & Y-Axis Labels in ₹ -->
+                <g font-family="JetBrains Mono, monospace" font-size="10" fill="#636369" text-anchor="end">
+                  <line x1="46" y1="20" x2="448" y2="20" stroke="#E6E4DF" stroke-dasharray="3 3" />
+                  <text x="38" y="24">₹2.0L</text>
+
+                  <line x1="46" y1="70" x2="448" y2="70" stroke="#E6E4DF" stroke-dasharray="3 3" />
+                  <text x="38" y="74">₹1.3L</text>
+
+                  <line x1="46" y1="120" x2="448" y2="120" stroke="#E6E4DF" stroke-dasharray="3 3" />
+                  <text x="38" y="124">₹0.7L</text>
+
+                  <line x1="46" y1="170" x2="448" y2="170" stroke="#D5D2CB" />
+                  <text x="38" y="174">₹0</text>
+                </g>
+
+                <!-- Bars: Jan (Sales ₹1,18,000, Purchase ₹82,000) -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Jan · Sales ₹ 1,18,000 · Purchase ₹ 82,000">
+                  <rect x="64" y="82" width="18" height="88" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="85" y="109" width="18" height="61" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="83" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Jan</text>
+                </g>
+
+                <!-- Bars: Feb (Sales ₹1,26,000, Purchase ₹79,000) -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Feb · Sales ₹ 1,26,000 · Purchase ₹ 79,000">
+                  <rect x="130" y="76" width="18" height="94" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="151" y="111" width="18" height="59" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="149" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Feb</text>
+                </g>
+
+                <!-- Bars: Mar (Sales ₹1,41,000, Purchase ₹93,000) -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Mar · Sales ₹ 1,41,000 · Purchase ₹ 93,000">
+                  <rect x="196" y="64" width="18" height="106" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="217" y="100" width="18" height="70" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="215" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Mar</text>
+                </g>
+
+                <!-- Bars: Apr (Sales ₹1,49,000, Purchase ₹98,000) -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Apr · Sales ₹ 1,49,000 · Purchase ₹ 98,000">
+                  <rect x="262" y="58" width="18" height="112" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="283" y="96" width="18" height="74" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="281" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Apr</text>
+                </g>
+
+                <!-- Bars: May (Sales ₹1,72,000, Purchase ₹1,12,000) -->
+                <g class="chart-hover cursor-pointer" data-tooltip="May · Sales ₹ 1,72,000 · Purchase ₹ 1,12,000">
+                  <rect x="328" y="41" width="18" height="129" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="349" y="86" width="18" height="84" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="347" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">May</text>
+                </g>
+
+                <!-- Bars: Jun (Sales ₹1,88,000, Purchase ₹1,21,000) -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Jun · Sales ₹ 1,88,000 · Purchase ₹ 1,21,000">
+                  <rect x="394" y="29" width="18" height="141" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="415" y="79" width="18" height="91" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="413" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Jun</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Sales by Category Card -->
+          <div class="insight-card border border-line rounded-lg bg-surface p-6 flex flex-col gap-5" data-category="sales">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex flex-col gap-1">
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Sales by Category</h2>
+                <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+                  Power &amp; Backup leads at 32% of total sales
+                </p>
+              </div>
+              <select
+                aria-label="Category metric"
+                class="pl-2.5 pr-7 py-1 rounded-md border border-line bg-surface-muted font-label text-label-sm text-ink shrink-0 focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+                <option selected>Sales</option>
+                <option>Units</option>
+              </select>
+            </div>
+
+            <div class="flex flex-col sm:flex-row items-center gap-4 my-auto">
+              <!-- Crisp Donut Chart -->
+              <div class="relative w-32 h-32 shrink-0 flex items-center justify-center">
+                <svg viewBox="0 0 160 160" class="w-full h-full -rotate-90" role="img" aria-label="Sales share by category">
+                  <!-- Circumference = 2 * pi * 60 = 377 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#F2F0EC" stroke-width="20" />
+                  <!-- Power & Backup: 32% = 120.64 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#18181B" stroke-width="20" stroke-dasharray="120.64 377" stroke-dashoffset="0" class="chart-hover cursor-pointer transition-opacity hover:opacity-80" data-tooltip="Power &amp; Backup · 32% · ₹ 2,69,440" />
+                  <!-- Home Appliances: 25% = 94.25 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#0F766E" stroke-width="20" stroke-dasharray="94.25 377" stroke-dashoffset="-120.64" class="chart-hover cursor-pointer transition-opacity hover:opacity-80" data-tooltip="Home Appliances · 25% · ₹ 2,10,500" />
+                  <!-- Smart Devices: 18% = 67.86 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#B45309" stroke-width="20" stroke-dasharray="67.86 377" stroke-dashoffset="-214.89" class="chart-hover cursor-pointer transition-opacity hover:opacity-80" data-tooltip="Smart Devices · 18% · ₹ 1,51,560" />
+                  <!-- Lighting & Electrical: 15% = 56.55 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#636369" stroke-width="20" stroke-dasharray="56.55 377" stroke-dashoffset="-282.75" class="chart-hover cursor-pointer transition-opacity hover:opacity-80" data-tooltip="Lighting &amp; Electrical · 15% · ₹ 1,26,300" />
+                  <!-- Accessories: 10% = 37.7 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#D5D2CB" stroke-width="20" stroke-dasharray="37.7 377" stroke-dashoffset="-339.30" class="chart-hover cursor-pointer transition-opacity hover:opacity-80" data-tooltip="Accessories · 10% · ₹ 84,200" />
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                  <span class="font-mono text-label-sm text-ink font-semibold tabular-nums" data-design-text-token="label-sm">₹ 8,42,000</span>
+                  <span class="font-body text-[11px] text-ink-muted">Total Sales</span>
+                </div>
+              </div>
+
+              <!-- Category Breakdown List -->
+              <div class="flex-1 min-w-0 w-full flex flex-col divide-y divide-line">
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-sm bg-ink shrink-0"></span>
+                    <span class="font-body text-body-sm text-ink whitespace-nowrap" data-design-text-token="body-sm">Power &amp; Backup</span>
+                  </div>
+                  <div class="font-mono text-mono-sm text-ink-muted tabular-nums shrink-0" data-design-text-token="mono-sm">32% · ₹ 2,69,440</div>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-sm bg-accent shrink-0"></span>
+                    <span class="font-body text-body-sm text-ink whitespace-nowrap" data-design-text-token="body-sm">Home Appliances</span>
+                  </div>
+                  <div class="font-mono text-mono-sm text-ink-muted tabular-nums shrink-0" data-design-text-token="mono-sm">25% · ₹ 2,10,500</div>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-sm bg-warn shrink-0"></span>
+                    <span class="font-body text-body-sm text-ink whitespace-nowrap" data-design-text-token="body-sm">Smart Devices</span>
+                  </div>
+                  <div class="font-mono text-mono-sm text-ink-muted tabular-nums shrink-0" data-design-text-token="mono-sm">18% · ₹ 1,51,560</div>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-sm bg-ink-muted shrink-0"></span>
+                    <span class="font-body text-body-sm text-ink whitespace-nowrap" data-design-text-token="body-sm">Lighting &amp; Electrical</span>
+                  </div>
+                  <div class="font-mono text-mono-sm text-ink-muted tabular-nums shrink-0" data-design-text-token="mono-sm">15% · ₹ 1,26,300</div>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-sm bg-line-strong shrink-0"></span>
+                    <span class="font-body text-body-sm text-ink whitespace-nowrap" data-design-text-token="body-sm">Accessories</span>
+                  </div>
+                  <div class="font-mono text-mono-sm text-ink-muted tabular-nums shrink-0" data-design-text-token="mono-sm">10% · ₹ 84,200</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Charts Row 2: Monthly Stock Movement + Top 5 Products by Sales -->
+        <section aria-label="Stock movement and top products" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Monthly Stock Movement Card -->
+          <div class="insight-card border border-line rounded-lg bg-surface p-6 flex flex-col gap-5" data-category="stock">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex flex-col gap-1">
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Monthly Stock Movement</h2>
+                <p class="font-body text-body-sm text-ink-muted text-balance" data-design-text-token="body-sm">
+                  Stock received rose 22% (1,020 units peak in June)
+                </p>
+              </div>
+              <select
+                aria-label="Stock movement period"
+                class="pl-2.5 pr-7 py-1 rounded-md border border-line bg-surface-muted font-label text-label-sm text-ink shrink-0 focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+                <option selected>Last 6 months</option>
+                <option>Last 3 months</option>
+              </select>
+            </div>
+
+            <!-- Legend -->
+            <div class="flex flex-wrap items-center gap-5">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-sm bg-line-strong shrink-0"></span>
+                <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Opening Stock</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-sm bg-accent shrink-0"></span>
+                <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Received</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-sm bg-ink shrink-0"></span>
+                <span class="font-label text-label-sm text-ink-muted" data-design-text-token="label-sm">Issued</span>
+              </div>
+            </div>
+
+            <!-- Grouped 3-Bar Chart SVG (Jan-Jun) -->
+            <div class="w-full">
+              <svg viewBox="0 0 460 210" class="w-full h-auto overflow-visible" role="img" aria-label="Monthly stock movement showing opening stock, received, and issued units">
+                <g font-family="JetBrains Mono, monospace" font-size="10" fill="#636369" text-anchor="end">
+                  <line x1="42" y1="20" x2="448" y2="20" stroke="#E6E4DF" stroke-dasharray="3 3" />
+                  <text x="34" y="24">1,500</text>
+
+                  <line x1="42" y1="70" x2="448" y2="70" stroke="#E6E4DF" stroke-dasharray="3 3" />
+                  <text x="34" y="74">1,000</text>
+
+                  <line x1="42" y1="120" x2="448" y2="120" stroke="#E6E4DF" stroke-dasharray="3 3" />
+                  <text x="34" y="124">500</text>
+
+                  <line x1="42" y1="170" x2="448" y2="170" stroke="#D5D2CB" />
+                  <text x="34" y="174">0</text>
+                </g>
+
+                <!-- Jan: Open 620, Rec 780, Iss 690 -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Jan · Open 620 · Received 780 · Issued 690">
+                  <rect x="56" y="108" width="13" height="62" rx="2" fill="#D5D2CB" class="transition-opacity hover:opacity-85" />
+                  <rect x="71" y="92" width="13" height="78" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="86" y="101" width="13" height="69" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="77" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Jan</text>
+                </g>
+
+                <!-- Feb: Open 710, Rec 740, Iss 720 -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Feb · Open 710 · Received 740 · Issued 720">
+                  <rect x="122" y="99" width="13" height="71" rx="2" fill="#D5D2CB" class="transition-opacity hover:opacity-85" />
+                  <rect x="137" y="96" width="13" height="74" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="152" y="98" width="13" height="72" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="143" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Feb</text>
+                </g>
+
+                <!-- Mar: Open 730, Rec 840, Iss 810 -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Mar · Open 730 · Received 840 · Issued 810">
+                  <rect x="188" y="97" width="13" height="73" rx="2" fill="#D5D2CB" class="transition-opacity hover:opacity-85" />
+                  <rect x="203" y="86" width="13" height="84" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="218" y="89" width="13" height="81" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="209" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Mar</text>
+                </g>
+
+                <!-- Apr: Open 760, Rec 880, Iss 850 -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Apr · Open 760 · Received 880 · Issued 850">
+                  <rect x="254" y="94" width="13" height="76" rx="2" fill="#D5D2CB" class="transition-opacity hover:opacity-85" />
+                  <rect x="269" y="82" width="13" height="88" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="284" y="85" width="13" height="85" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="275" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Apr</text>
+                </g>
+
+                <!-- May: Open 790, Rec 960, Iss 910 -->
+                <g class="chart-hover cursor-pointer" data-tooltip="May · Open 790 · Received 960 · Issued 910">
+                  <rect x="320" y="91" width="13" height="79" rx="2" fill="#D5D2CB" class="transition-opacity hover:opacity-85" />
+                  <rect x="335" y="74" width="13" height="96" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="350" y="79" width="13" height="91" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="341" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">May</text>
+                </g>
+
+                <!-- Jun: Open 840, Rec 1020, Iss 980 -->
+                <g class="chart-hover cursor-pointer" data-tooltip="Jun · Open 840 · Received 1,020 · Issued 980">
+                  <rect x="386" y="86" width="13" height="84" rx="2" fill="#D5D2CB" class="transition-opacity hover:opacity-85" />
+                  <rect x="401" y="68" width="13" height="102" rx="2" fill="#0F766E" class="transition-opacity hover:opacity-85" />
+                  <rect x="416" y="72" width="13" height="98" rx="2" fill="#18181B" class="transition-opacity hover:opacity-85" />
+                  <text x="407" y="190" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#636369">Jun</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Top 5 Products by Sales Card -->
+          <div id="top-products" class="insight-card border border-line rounded-lg bg-surface p-6 flex flex-col gap-4" data-category="sales">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex flex-col gap-1">
+                <h2 class="font-display text-section-title text-ink" data-design-text-token="section-title">Top 5 Products by Sales</h2>
+                <p class="font-body text-body-sm text-ink-muted" data-design-text-token="body-sm">
+                  LED Bulb 9W is the #1 SKU at 16.9% of total sales
+                </p>
+              </div>
+              <select
+                aria-label="Top products metric"
+                class="pl-2.5 pr-7 py-1 rounded-md border border-line bg-surface-muted font-label text-label-sm text-ink shrink-0 focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none"
+              >
+                <option selected>Sales</option>
+                <option>Units</option>
+              </select>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="border-b border-line">
+                  <tr>
+                    <th scope="col" class="py-2.5 pr-3 font-label text-label-sm text-ink-muted w-8">
+                      <span data-design-text-token="label-sm">#</span>
+                    </th>
+                    <th scope="col" class="py-2.5 pr-3 font-label text-label-sm text-ink-muted">
+                      <span data-design-text-token="label-sm">Product</span>
+                    </th>
+                    <th scope="col" class="py-2.5 px-3 font-label text-label-sm text-ink-muted text-right">
+                      <span data-design-text-token="label-sm">Units Sold</span>
+                    </th>
+                    <th scope="col" class="py-2.5 px-3 font-label text-label-sm text-ink-muted text-right">
+                      <span data-design-text-token="label-sm">Revenue</span>
+                    </th>
+                    <th scope="col" class="py-2.5 pl-3 font-label text-label-sm text-ink-muted text-right w-20">
+                      <span data-design-text-token="label-sm">Trend</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                  <tr class="hover:bg-surface-muted transition-colors">
+                    <td class="py-3 pr-3 font-mono text-mono-sm text-ink-muted tabular-nums" data-design-text-token="mono-sm">1</td>
+                    <td class="py-3 pr-3 font-label text-label-md text-ink" data-design-text-token="label-md">LED Bulb 9W</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">1,420</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">₹ 1,42,000</td>
+                    <td class="py-3 pl-3 text-right">
+                      <svg viewBox="0 0 64 20" class="w-14 h-5 inline-block" aria-hidden="true">
+                        <polyline fill="none" stroke="#0F766E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="2,16 14,13 26,14 38,9 50,6 62,3" />
+                      </svg>
+                    </td>
+                  </tr>
+                  <tr class="hover:bg-surface-muted transition-colors">
+                    <td class="py-3 pr-3 font-mono text-mono-sm text-ink-muted tabular-nums" data-design-text-token="mono-sm">2</td>
+                    <td class="py-3 pr-3 font-label text-label-md text-ink" data-design-text-token="label-md">Dual-Band Wi-Fi Router</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">680</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">₹ 1,22,400</td>
+                    <td class="py-3 pl-3 text-right">
+                      <svg viewBox="0 0 64 20" class="w-14 h-5 inline-block" aria-hidden="true">
+                        <polyline fill="none" stroke="#0F766E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="2,15 14,14 26,11 38,10 50,7 62,5" />
+                      </svg>
+                    </td>
+                  </tr>
+                  <tr class="hover:bg-surface-muted transition-colors">
+                    <td class="py-3 pr-3 font-mono text-mono-sm text-ink-muted tabular-nums" data-design-text-token="mono-sm">3</td>
+                    <td class="py-3 pr-3 font-label text-label-md text-ink" data-design-text-token="label-md">Desktop UPS 600VA</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">420</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">₹ 98,000</td>
+                    <td class="py-3 pl-3 text-right">
+                      <svg viewBox="0 0 64 20" class="w-14 h-5 inline-block" aria-hidden="true">
+                        <polyline fill="none" stroke="#18181B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="2,13 14,12 26,13 38,10 50,9 62,8" />
+                      </svg>
+                    </td>
+                  </tr>
+                  <tr class="hover:bg-surface-muted transition-colors">
+                    <td class="py-3 pr-3 font-mono text-mono-sm text-ink-muted tabular-nums" data-design-text-token="mono-sm">4</td>
+                    <td class="py-3 pr-3 font-label text-label-md text-ink" data-design-text-token="label-md">Switch Board 6M</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">620</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">₹ 62,000</td>
+                    <td class="py-3 pl-3 text-right">
+                      <svg viewBox="0 0 64 20" class="w-14 h-5 inline-block" aria-hidden="true">
+                        <polyline fill="none" stroke="#0F766E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="2,17 14,15 26,13 38,11 50,9 62,6" />
+                      </svg>
+                    </td>
+                  </tr>
+                  <tr class="hover:bg-surface-muted transition-colors">
+                    <td class="py-3 pr-3 font-mono text-mono-sm text-ink-muted tabular-nums" data-design-text-token="mono-sm">5</td>
+                    <td class="py-3 pr-3 font-label text-label-md text-ink" data-design-text-token="label-md">BLDC Ceiling Fan 1200mm</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">310</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap" data-design-text-token="mono-sm">₹ 54,000</td>
+                    <td class="py-3 pl-3 text-right">
+                      <svg viewBox="0 0 64 20" class="w-14 h-5 inline-block" aria-hidden="true">
+                        <polyline fill="none" stroke="#18181B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="2,14 14,15 26,12 38,11 50,8 62,7" />
+                      </svg>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Floating Chart Tooltip -->
+  <div
+    id="chart-tooltip"
+    role="status"
+    aria-live="polite"
+    class="hidden fixed z-50 pointer-events-none px-3 py-1.5 rounded-md bg-ink text-surface font-mono text-mono-sm shadow-sm whitespace-nowrap"
+  ></div>
+
+  <script>
+    (function () {
+      // Tab filtering for All Overview / Sales / Purchase / Stock
+      var tabs = document.querySelectorAll('.insight-tab');
+      var cards = document.querySelectorAll('.insight-card');
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var selected = tab.getAttribute('data-tab');
+          tabs.forEach(function (t) {
+            t.setAttribute('aria-selected', 'false');
+            t.classList.remove('bg-surface', 'text-ink', 'border-line');
+            t.classList.add('text-ink-muted', 'border-transparent');
+          });
+          tab.setAttribute('aria-selected', 'true');
+          tab.classList.remove('text-ink-muted', 'border-transparent');
+          tab.classList.add('bg-surface', 'text-ink', 'border-line');
+
+          cards.forEach(function (card) {
+            var cats = (card.getAttribute('data-category') || '').split(' ');
+            if (selected === 'all' || cats.indexOf(selected) !== -1) {
+              card.classList.remove('hidden');
+            } else {
+              card.classList.add('hidden');
+            }
+          });
+        });
+      });
+
+      // Interactive SVG Hover Tooltips
+      var tooltip = document.getElementById('chart-tooltip');
+      var targets = document.querySelectorAll('.chart-hover');
+
+      targets.forEach(function (el) {
+        el.addEventListener('mouseenter', function () {
+          var text = el.getAttribute('data-tooltip');
+          if (!text) return;
+          tooltip.textContent = text;
+          tooltip.classList.remove('hidden');
+        });
+
+        el.addEventListener('mousemove', function (e) {
+          tooltip.style.left = (e.clientX + 12) + 'px';
+          tooltip.style.top = (e.clientY - 34) + 'px';
+        });
+
+        el.addEventListener('mouseleave', function () {
+          tooltip.classList.add('hidden');
+        });
+      });
+      // Interactive 1-Click Collapsible Sidebar (ChatGPT-style logo-to-toggle)
+      var sidebar = document.getElementById('app-sidebar');
+      var main = document.getElementById('app-main');
+      var container = document.getElementById('app-container');
+      var toggleBtn = document.getElementById('sidebar-toggle');
+      var logoBtn = document.getElementById('sidebar-logo-btn');
+      var topBox = document.getElementById('sidebar-top');
+      var brandRow = document.getElementById('sidebar-brand-row');
+      var syncBox = document.getElementById('sidebar-sync');
+      var footerBox = document.getElementById('sidebar-footer');
+      var labels = document.querySelectorAll('.sidebar-label');
+      var navLinks = document.querySelectorAll('.sidebar-nav-link');
+      var collapsed = false;
+
+      function applySidebarState() {
+        if (!sidebar || !toggleBtn || !logoBtn) return;
+        if (collapsed) {
+          sidebar.setAttribute('data-collapsed', 'true');
+          sidebar.classList.remove('lg:w-[232px]');
+          sidebar.classList.add('lg:w-[68px]');
+          main.classList.remove('lg:ml-[232px]');
+          main.classList.add('lg:ml-[68px]');
+          container.classList.remove('max-w-[1080px]');
+          container.classList.add('max-w-[1220px]');
+          topBox.classList.remove('p-5');
+          topBox.classList.add('p-3');
+          brandRow.classList.remove('justify-between', 'px-1');
+          brandRow.classList.add('justify-center');
+          toggleBtn.classList.add('lg:hidden');
+          logoBtn.classList.remove('w-7', 'h-7', 'cursor-default');
+          logoBtn.classList.add('w-8', 'h-8', 'cursor-pointer');
+          logoBtn.setAttribute('aria-expanded', 'false');
+          logoBtn.setAttribute('aria-label', 'Open sidebar');
+          logoBtn.setAttribute('title', 'Open sidebar');
+          syncBox.classList.remove('px-3');
+          syncBox.classList.add('px-0', 'justify-center');
+          footerBox.classList.remove('p-4', 'justify-between');
+          footerBox.classList.add('p-3', 'justify-center');
+          labels.forEach(function (el) { el.classList.add('lg:hidden'); });
+          navLinks.forEach(function (el) { el.classList.remove('px-3'); el.classList.add('lg:px-0', 'lg:justify-center'); });
+        } else {
+          sidebar.removeAttribute('data-collapsed');
+          sidebar.classList.remove('lg:w-[68px]');
+          sidebar.classList.add('lg:w-[232px]');
+          main.classList.remove('lg:ml-[68px]');
+          main.classList.add('lg:ml-[232px]');
+          container.classList.remove('max-w-[1220px]');
+          container.classList.add('max-w-[1080px]');
+          topBox.classList.remove('p-3');
+          topBox.classList.add('p-5');
+          brandRow.classList.remove('justify-center');
+          brandRow.classList.add('justify-between', 'px-1');
+          toggleBtn.classList.remove('lg:hidden');
+          logoBtn.classList.remove('w-8', 'h-8', 'cursor-pointer');
+          logoBtn.classList.add('w-7', 'h-7', 'cursor-default');
+          logoBtn.setAttribute('aria-expanded', 'true');
+          logoBtn.setAttribute('aria-label', 'Compass');
+          logoBtn.removeAttribute('title');
+          syncBox.classList.remove('px-0', 'justify-center');
+          syncBox.classList.add('px-3');
+          footerBox.classList.remove('p-3', 'justify-center');
+          footerBox.classList.add('p-4', 'justify-between');
+          labels.forEach(function (el) { el.classList.remove('lg:hidden'); });
+          navLinks.forEach(function (el) { el.classList.remove('lg:px-0', 'lg:justify-center'); el.classList.add('px-3'); });
+        }
+      }
+
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          collapsed = true;
+          applySidebarState();
+        });
+      }
+      if (logoBtn) {
+        logoBtn.addEventListener('click', function () {
+          if (collapsed) {
+            collapsed = false;
+            applySidebarState();
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
