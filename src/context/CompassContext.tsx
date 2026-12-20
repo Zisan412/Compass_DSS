@@ -1,4 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  type BackendBusiness,
+  type BackendUser,
+  getMeApi,
+  loginApi,
+  registerApi,
+  updateMeApi,
+} from '../api/auth';
+import {
+  clearStoredTokens,
+  getStoredTokens,
+  setStoredTokens,
+  setUnauthorizedListener,
+} from '../api/client';
+import { type UploadBatchItem, listBatchesApi } from '../api/ingestion';
 import { ImportLoadingOverlay } from '../components/ImportLoadingOverlay';
 import {
   INITIAL_ACTIVITIES,
@@ -66,12 +81,13 @@ function getInitials(name: string): string {
 }
 
 function loadInitialState(): StoredState {
+  const hasTokens = typeof window !== 'undefined' && Boolean(getStoredTokens());
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StoredState>;
       return {
-        isAuthenticated: parsed.isAuthenticated ?? true,
+        isAuthenticated: hasTokens ? (parsed.isAuthenticated ?? true) : false,
         isDemoCleared: parsed.isDemoCleared ?? false,
         lastUploadLabel: parsed.lastUploadLabel || 'Oct 2026 · 10m ago',
         skus: Array.isArray(parsed.skus) ? parsed.skus : INITIAL_SKUS,
@@ -86,7 +102,7 @@ function loadInitialState(): StoredState {
     // Ignore storage read errors
   }
   return {
-    isAuthenticated: true,
+    isAuthenticated: hasTokens,
     isDemoCleared: false,
     lastUploadLabel: 'Oct 2026 · 10m ago',
     skus: INITIAL_SKUS,
@@ -98,6 +114,26 @@ function loadInitialState(): StoredState {
   };
 }
 
+function mergeBackendUser(prev: UserProfile, remote: BackendUser): UserProfile {
+  return {
+    ...prev,
+    fullName: remote.full_name || prev.fullName,
+    initials: getInitials(remote.full_name || prev.fullName),
+    email: remote.email || prev.email,
+  };
+}
+
+function mergeBackendBusiness(prev: CompanyProfile, remote: BackendBusiness | null): CompanyProfile {
+  if (!remote) return prev;
+  return {
+    ...prev,
+    name: remote.business_name || prev.name,
+    businessType: remote.business_type ?? prev.businessType,
+    phone: remote.contact_number ?? prev.phone,
+    address: remote.address ?? prev.address,
+  };
+}
+
 interface CompassContextValue {
   route: RouteId;
   navigate: (to: RouteId) => void;
@@ -106,6 +142,9 @@ interface CompassContextValue {
   isAuthenticated: boolean;
   isDemoCleared: boolean;
   lastUploadLabel: string;
+  uploadBatches: UploadBatchItem[];
+  refreshUploadBatches: () => Promise<void>;
+  recordBatchImported: (uploadLabel: string, activityDescription: string) => void;
   skus: SkuItem[];
   activities: ActivityEvent[];
   notifications: NotificationItem[];
@@ -134,11 +173,13 @@ interface CompassContextValue {
   restoreDemoData: (options?: { skipLoader?: boolean }) => void;
   importCsvText: (fileName: string, csvText: string) => { count: number; error?: string };
   markAllNotificationsRead: () => void;
-  updateUserProfile: (patch: Partial<UserProfile>) => void;
-  updateCompanyProfile: (patch: Partial<CompanyProfile>) => void;
+  updateUserProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  updateCompanyProfile: (patch: Partial<CompanyProfile>) => Promise<void>;
+  changePassword: (newPassword: string) => Promise<void>;
+  refreshProfile: () => Promise<void>;
   updatePreferences: (patch: Partial<WorkspacePreferences>) => void;
-  signIn: (email: string) => void;
-  signUp: (payload: { fullName: string; businessName: string; email: string }) => void;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (payload: { fullName: string; businessName: string; email: string; password: string }) => Promise<void>;
   logout: () => void;
 }
 
@@ -148,11 +189,17 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [state, setState] = useState<StoredState>(() => loadInitialState());
   const [route, setRoute] = useState<RouteId>(() => {
     if (typeof window === 'undefined') return 'home';
+    const initial = loadInitialState();
+    const hasTokens = Boolean(getStoredTokens());
+    const authed = initial.isAuthenticated && hasTokens;
     if (!window.location.hash) {
-      const initial = loadInitialState();
-      return initial.isAuthenticated ? initial.preferences.defaultView : 'login';
+      return authed ? initial.preferences.defaultView : 'login';
     }
-    return parseRouteFromHash();
+    const parsedRoute = parseRouteFromHash();
+    if (!authed && parsedRoute !== 'login' && parsedRoute !== 'signup') {
+      return 'login';
+    }
+    return parsedRoute;
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [advisorMessages, setAdvisorMessages] = useState<AdvisorMessage[]>(() =>
@@ -170,6 +217,7 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [drawerInitialQty, setDrawerInitialQty] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [uploadBatches, setUploadBatches] = useState<UploadBatchItem[]>([]);
 
   const openSkuDrawer = useCallback((skuId: string, initialQty?: number) => {
     setDrawerSkuId(skuId);
@@ -190,12 +238,27 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [state]);
 
   useEffect(() => {
+    if (!state.isAuthenticated && route !== 'login' && route !== 'signup') {
+      setRoute('login');
+      if (window.location.hash !== ROUTE_TO_HASH.login) {
+        window.location.hash = ROUTE_TO_HASH.login;
+      }
+    }
+  }, [state.isAuthenticated, route]);
+
+  useEffect(() => {
     const onHashChange = () => {
-      setRoute(parseRouteFromHash());
+      const next = parseRouteFromHash();
+      if (!state.isAuthenticated && next !== 'login' && next !== 'signup') {
+        setRoute('login');
+        window.location.hash = ROUTE_TO_HASH.login;
+        return;
+      }
+      setRoute(next);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [state.isAuthenticated]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -520,31 +583,147 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
   }, []);
 
-  const updateUserProfile = useCallback((patch: Partial<UserProfile>) => {
-    setState((prev) => {
-      const nextName = patch.fullName ?? prev.user.fullName;
-      return {
+  const refreshUploadBatches = useCallback(async () => {
+    const tokens = getStoredTokens();
+    if (!tokens) {
+      setUploadBatches([]);
+      return;
+    }
+    try {
+      const data = await listBatchesApi();
+      setUploadBatches(data.batches);
+      const latestProcessed = data.batches.find((b) => b.status === 'PROCESSED');
+      const nextLabel = latestProcessed
+        ? `${latestProcessed.file_name.slice(0, 14)} · ${latestProcessed.dataset_type}`
+        : data.batches.length > 0
+          ? `${data.batches[0].file_name.slice(0, 14)} · PENDING`
+          : 'No uploads yet';
+      setState((prev) => ({
         ...prev,
-        user: {
-          ...prev.user,
-          ...patch,
-          initials: getInitials(nextName),
-        },
-      };
-    });
-    addActivity('Updated personal profile details');
-  }, [addActivity]);
+        lastUploadLabel: nextLabel,
+      }));
+    } catch {
+      // Non-fatal if batches cannot be fetched immediately
+    }
+  }, []);
 
-  const updateCompanyProfile = useCallback((patch: Partial<CompanyProfile>) => {
+  const recordBatchImported = useCallback((uploadLabel: string, activityDescription: string) => {
     setState((prev) => ({
       ...prev,
-      company: {
-        ...prev.company,
-        ...patch,
-      },
+      lastUploadLabel: uploadLabel,
+      activities: [
+        { id: `act-${Date.now()}`, description: activityDescription, timestamp: 'Just now' },
+        ...prev.activities,
+      ].slice(0, 8),
     }));
-    addActivity('Updated company business details');
-  }, [addActivity]);
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const tokens = getStoredTokens();
+    if (!tokens) return;
+    const data = await getMeApi();
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: true,
+      user: mergeBackendUser(prev.user, data.user),
+      company: mergeBackendBusiness(prev.company, data.business),
+    }));
+    await refreshUploadBatches();
+  }, [refreshUploadBatches]);
+
+  useEffect(() => {
+    setUnauthorizedListener(() => {
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: false,
+      }));
+      navigate('login');
+    });
+    return () => setUnauthorizedListener(null);
+  }, [navigate]);
+
+  useEffect(() => {
+    if (getStoredTokens()) {
+      void refreshProfile().catch(() => {
+        // Handled by unauthorized listener if tokens are invalid/expired
+      });
+    }
+  }, [refreshProfile]);
+
+  const updateUserProfile = useCallback(
+    async (patch: Partial<UserProfile>) => {
+      const apiPayload: { full_name?: string; email?: string } = {};
+      if (patch.fullName !== undefined) apiPayload.full_name = patch.fullName;
+      if (patch.email !== undefined) apiPayload.email = patch.email;
+
+      if (Object.keys(apiPayload).length > 0 && getStoredTokens()) {
+        const res = await updateMeApi(apiPayload);
+        setState((prev) => ({
+          ...prev,
+          user: mergeBackendUser({ ...prev.user, ...patch }, res.user),
+          company: mergeBackendBusiness(prev.company, res.business),
+        }));
+      } else {
+        setState((prev) => {
+          const nextName = patch.fullName ?? prev.user.fullName;
+          return {
+            ...prev,
+            user: {
+              ...prev.user,
+              ...patch,
+              initials: getInitials(nextName),
+            },
+          };
+        });
+      }
+      addActivity('Updated personal profile details');
+    },
+    [addActivity],
+  );
+
+  const updateCompanyProfile = useCallback(
+    async (patch: Partial<CompanyProfile>) => {
+      const apiPayload: {
+        business_name?: string;
+        business_type?: string | null;
+        contact_number?: string | null;
+        address?: string | null;
+      } = {};
+      if (patch.name !== undefined) apiPayload.business_name = patch.name;
+      if (patch.businessType !== undefined) apiPayload.business_type = patch.businessType;
+      if (patch.phone !== undefined) apiPayload.contact_number = patch.phone;
+      if (patch.address !== undefined) apiPayload.address = patch.address;
+
+      if (Object.keys(apiPayload).length > 0 && getStoredTokens()) {
+        const res = await updateMeApi(apiPayload);
+        setState((prev) => ({
+          ...prev,
+          user: mergeBackendUser(prev.user, res.user),
+          company: mergeBackendBusiness({ ...prev.company, ...patch }, res.business),
+        }));
+      } else {
+        setState((prev) => ({
+          ...prev,
+          company: {
+            ...prev.company,
+            ...patch,
+          },
+        }));
+      }
+      addActivity('Updated company business details');
+    },
+    [addActivity],
+  );
+
+  const changePassword = useCallback(
+    async (newPassword: string) => {
+      if (getStoredTokens()) {
+        await updateMeApi({ new_password: newPassword });
+      }
+      addActivity('Updated account password');
+    },
+    [addActivity],
+  );
 
   const updatePreferences = useCallback((patch: Partial<WorkspacePreferences>) => {
     setState((prev) => ({
@@ -557,55 +736,63 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const signIn = useCallback(
-    (email: string) => {
+    async (email: string, password: string) => {
+      const data = await loginApi({ email: email.trim(), password });
+      setStoredTokens({ access: data.access, refresh: data.refresh });
       setState((prev) => ({
         ...prev,
         isAuthenticated: true,
-        isDemoCleared: true,
-        skus: [],
-        activities: [],
-        lastUploadLabel: 'No upload yet',
-        user: {
-          ...prev.user,
-          email: email.trim() || prev.user.email,
-        },
+        user: mergeBackendUser(prev.user, data.user),
+        company: mergeBackendBusiness(prev.company, data.business),
       }));
-      navigate('home');
+      void refreshUploadBatches();
+      navigate(state.preferences.defaultView || 'home');
     },
-    [navigate],
+    [navigate, refreshUploadBatches, state.preferences.defaultView],
   );
 
   const signUp = useCallback(
-    ({ fullName, businessName, email }: { fullName: string; businessName: string; email: string }) => {
-      const cleanName = fullName.trim() || INITIAL_USER.fullName;
-      const cleanBusiness = businessName.trim() || INITIAL_COMPANY.name;
+    async ({
+      fullName,
+      businessName,
+      email,
+      password,
+    }: {
+      fullName: string;
+      businessName: string;
+      email: string;
+      password: string;
+    }) => {
+      const cleanName = fullName.trim();
+      const cleanBusiness = businessName.trim();
+      const data = await registerApi({
+        full_name: cleanName,
+        business_name: cleanBusiness,
+        email: email.trim(),
+        password,
+      });
+      setStoredTokens({ access: data.access, refresh: data.refresh });
       setState((prev) => ({
         ...prev,
         isAuthenticated: true,
-        isDemoCleared: true,
-        skus: [],
-        activities: [],
-        lastUploadLabel: 'No upload yet',
-        user: {
-          ...prev.user,
-          fullName: cleanName,
-          initials: getInitials(cleanName),
-          email: email.trim() || prev.user.email,
-        },
-        company: {
-          ...prev.company,
-          name: cleanBusiness,
-        },
+        user: mergeBackendUser(prev.user, data.user),
+        company: mergeBackendBusiness(prev.company, data.business),
       }));
-      navigate('home');
+      void refreshUploadBatches();
+      navigate(state.preferences.defaultView || 'home');
     },
-    [navigate],
+    [navigate, refreshUploadBatches, state.preferences.defaultView],
   );
 
   const logout = useCallback(() => {
+    clearStoredTokens();
+    setUploadBatches([]);
     setState((prev) => ({
       ...prev,
       isAuthenticated: false,
+      lastUploadLabel: 'Signed out',
+      user: INITIAL_USER,
+      company: INITIAL_COMPANY,
     }));
     navigate('login');
   }, [navigate]);
@@ -635,6 +822,9 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
     isAuthenticated: state.isAuthenticated,
     isDemoCleared: state.isDemoCleared,
     lastUploadLabel: state.lastUploadLabel,
+    uploadBatches,
+    refreshUploadBatches,
+    recordBatchImported,
     skus: state.skus,
     activities: state.activities,
     notifications: state.notifications,
@@ -671,6 +861,8 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
     markAllNotificationsRead,
     updateUserProfile,
     updateCompanyProfile,
+    changePassword,
+    refreshProfile,
     updatePreferences,
     signIn,
     signUp,

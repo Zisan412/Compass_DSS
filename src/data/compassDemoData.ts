@@ -11,9 +11,7 @@ import type {
   WorkspacePreferences,
 } from '../types/compass';
 
-export function formatINR(value: number): string {
-  return `₹ ${Math.round(value).toLocaleString('en-IN')}`;
-}
+export { formatCompactINR as formatINR } from '../utils/formatters';
 
 export const INITIAL_USER: UserProfile = {
   fullName: 'Zisan Shaikh',

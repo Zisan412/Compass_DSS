@@ -1,19 +1,36 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { getStoredTokens } from '../api/client';
+import { type DatasetTypeSlug, processBatchApi, uploadDatasetApi } from '../api/ingestion';
 import { useCompass } from '../context/CompassContext';
 import { SAMPLE_TALLY_CSV } from '../data/compassDemoData';
 import { ImportLoadingOverlay } from './ImportLoadingOverlay';
 
+function inferDatasetTypeFromCsv(fileName: string, csvText: string): DatasetTypeSlug {
+  const lowerName = fileName.toLowerCase();
+  const headerLine = (csvText.split(/\r?\n/)[0] || '').toLowerCase();
+  if (lowerName.includes('sale') || headerLine.includes('sale_date') || headerLine.includes('selling_rate')) {
+    return 'sales';
+  }
+  if (lowerName.includes('purch') || headerLine.includes('purchase_date') || headerLine.includes('purchase_rate')) {
+    return 'purchase';
+  }
+  return 'stock';
+}
+
 export const ImportModal: React.FC = () => {
-  const { importModalOpen, setImportModalOpen, importCsvText, showToast } = useCompass();
+  const { importModalOpen, setImportModalOpen, importCsvText, refreshUploadBatches, recordBatchImported, showToast } =
+    useCompass();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [csvDraft, setCsvDraft] = useState('');
   const [fileName, setFileName] = useState('tally_stock_upload.csv');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingImport, setPendingImport] = useState<{ fileName: string; count: number } | null>(null);
 
   const handleLoaderComplete = useCallback(() => {
     if (pendingImport) {
-      showToast(`Imported ${pendingImport.count} SKUs from ${pendingImport.fileName}`);
+      showToast(`Imported ${pendingImport.count} records from ${pendingImport.fileName}`);
       setPendingImport(null);
     }
   }, [pendingImport, showToast]);
@@ -22,6 +39,7 @@ export const ImportModal: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     setFileName(file.name);
+    setSelectedFile(file);
     setErrorMsg(null);
     const reader = new FileReader();
     reader.onload = () => {
@@ -31,21 +49,50 @@ export const ImportModal: React.FC = () => {
     reader.readAsText(file);
   };
 
-  const handleImportSubmit = (e: React.FormEvent) => {
+  const handleImportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const payload = csvDraft.trim();
     if (!payload) {
       setErrorMsg('Please select a CSV file or paste Tally CSV rows first.');
       return;
     }
+
     const res = importCsvText(fileName, payload);
     if (res.error) {
       setErrorMsg(res.error);
       return;
     }
+
+    if (getStoredTokens()) {
+      setIsSubmitting(true);
+      setErrorMsg(null);
+      try {
+        const uploadFile =
+          selectedFile && selectedFile.name === fileName
+            ? selectedFile
+            : new File([payload], fileName.endsWith('.csv') ? fileName : `${fileName}.csv`, { type: 'text/csv' });
+        const datasetType = inferDatasetTypeFromCsv(uploadFile.name, payload);
+        const uploaded = await uploadDatasetApi(uploadFile, datasetType);
+        const processed = await processBatchApi(uploaded.batch.batch_id);
+        await refreshUploadBatches();
+        recordBatchImported(
+          `${fileName.slice(0, 14)} · Just now`,
+          `Imported ${processed.summary.inserted_rows} ${datasetType} records from ${fileName}`,
+        );
+      } catch (err) {
+        setIsSubmitting(false);
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to save uploaded records to Neon.');
+        return;
+      } finally {
+        setIsSubmitting(false);
+      }
+    }
+
     const importedName = fileName;
     setImportModalOpen(false);
     setCsvDraft('');
+    setSelectedFile(null);
     setErrorMsg(null);
     setPendingImport({ fileName: importedName, count: res.count });
   };
@@ -102,7 +149,7 @@ export const ImportModal: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleImportSubmit} className="p-6 flex flex-col gap-4">
+            <form onSubmit={(e) => void handleImportSubmit(e)} className="p-6 flex flex-col gap-4">
               <div className="border border-dashed border-line-strong rounded-lg p-5 bg-surface-muted flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-md bg-surface border border-line flex items-center justify-center text-ink shrink-0">
@@ -190,9 +237,10 @@ export const ImportModal: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="btn-tactile px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 transition-opacity cursor-pointer"
+                  disabled={isSubmitting}
+                  className="btn-tactile px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
                 >
-                  Import Inventory
+                  {isSubmitting ? 'Importing…' : 'Import Inventory'}
                 </button>
               </div>
             </form>

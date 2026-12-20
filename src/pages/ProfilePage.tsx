@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { EditorialSelect } from '../components/EditorialSelect';
 import { useCompass } from '../context/CompassContext';
 import type { UserProfile, WorkspacePreferences } from '../types/compass';
@@ -35,6 +35,8 @@ export const ProfilePage: React.FC = () => {
     isDemoCleared,
     updateUserProfile,
     updateCompanyProfile,
+    changePassword,
+    refreshProfile,
     updatePreferences,
     clearDemoData,
     restoreDemoData,
@@ -42,6 +44,12 @@ export const ProfilePage: React.FC = () => {
     logout,
     showToast,
   } = useCompass();
+
+  useEffect(() => {
+    void refreshProfile().catch(() => {
+      // Handled by CompassProvider unauthorized listener when session expires
+    });
+  }, [refreshProfile]);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
 
@@ -55,21 +63,37 @@ export const ProfilePage: React.FC = () => {
 
   const [editingBusiness, setEditingBusiness] = useState(false);
   const [businessDraft, setBusinessDraft] = useState(company);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [savingBusiness, setSavingBusiness] = useState(false);
+  const [businessError, setBusinessError] = useState<string | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const startAccountEdit = () => {
     setAccountDraft(user);
+    setAccountError(null);
     setEditingAccount(true);
   };
 
-  const saveAccountEdit = (e: React.FormEvent) => {
+  const saveAccountEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateUserProfile(accountDraft);
-    setEditingAccount(false);
-    showToast('Account details saved.');
+    if (savingAccount) return;
+    setAccountError(null);
+    setSavingAccount(true);
+    try {
+      await updateUserProfile(accountDraft);
+      setEditingAccount(false);
+      showToast('Account details saved.');
+    } catch (err) {
+      setAccountError(err instanceof Error ? err.message : 'Unable to save account details.');
+    } finally {
+      setSavingAccount(false);
+    }
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingPassword) return;
     setPasswordError(null);
     if (newPassword.length < 8) {
       setPasswordError('Password must be at least 8 characters.');
@@ -79,22 +103,40 @@ export const ProfilePage: React.FC = () => {
       setPasswordError('Passwords do not match.');
       return;
     }
-    setNewPassword('');
-    setConfirmPassword('');
-    setChangingPassword(false);
-    showToast('Password updated.');
+    setSavingPassword(true);
+    try {
+      await changePassword(newPassword);
+      setNewPassword('');
+      setConfirmPassword('');
+      setChangingPassword(false);
+      showToast('Password updated.');
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Unable to update password.');
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const startBusinessEdit = () => {
     setBusinessDraft(company);
+    setBusinessError(null);
     setEditingBusiness(true);
   };
 
-  const saveBusinessEdit = (e: React.FormEvent) => {
+  const saveBusinessEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateCompanyProfile(businessDraft);
-    setEditingBusiness(false);
-    showToast('Business details saved.');
+    if (savingBusiness) return;
+    setBusinessError(null);
+    setSavingBusiness(true);
+    try {
+      await updateCompanyProfile(businessDraft);
+      setEditingBusiness(false);
+      showToast('Business details saved.');
+    } catch (err) {
+      setBusinessError(err instanceof Error ? err.message : 'Unable to save business details.');
+    } finally {
+      setSavingBusiness(false);
+    }
   };
 
   return (
@@ -270,6 +312,10 @@ export const ProfilePage: React.FC = () => {
                       </div>
                     </div>
 
+                    {accountError && (
+                      <p className="font-body text-label-sm text-danger">{accountError}</p>
+                    )}
+
                     <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-line">
                       <button
                         type="button"
@@ -280,9 +326,10 @@ export const ProfilePage: React.FC = () => {
                       </button>
                       <button
                         type="submit"
-                        className="btn-tactile px-4 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-sm cursor-pointer"
+                        disabled={savingAccount}
+                        className="btn-tactile px-4 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 disabled:opacity-60 font-label text-label-sm cursor-pointer"
                       >
-                        Save Changes
+                        {savingAccount ? 'Saving…' : 'Save Changes'}
                       </button>
                     </div>
                   </form>
@@ -395,9 +442,10 @@ export const ProfilePage: React.FC = () => {
                       </button>
                       <button
                         type="submit"
-                        className="btn-tactile px-4 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-sm cursor-pointer"
+                        disabled={savingPassword}
+                        className="btn-tactile px-4 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 disabled:opacity-60 font-label text-label-sm cursor-pointer"
                       >
-                        Update Password
+                        {savingPassword ? 'Updating…' : 'Update Password'}
                       </button>
                     </div>
                   </form>
@@ -504,6 +552,10 @@ export const ProfilePage: React.FC = () => {
                       />
                     </div>
 
+                    {businessError && (
+                      <p className="font-body text-label-sm text-danger">{businessError}</p>
+                    )}
+
                     <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-line">
                       <button
                         type="button"
@@ -514,9 +566,10 @@ export const ProfilePage: React.FC = () => {
                       </button>
                       <button
                         type="submit"
-                        className="btn-tactile px-4 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-sm cursor-pointer"
+                        disabled={savingBusiness}
+                        className="btn-tactile px-4 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 disabled:opacity-60 font-label text-label-sm cursor-pointer"
                       >
-                        Save Changes
+                        {savingBusiness ? 'Saving…' : 'Save Changes'}
                       </button>
                     </div>
                   </form>

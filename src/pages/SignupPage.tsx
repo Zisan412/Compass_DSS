@@ -9,14 +9,25 @@ export const SignupPage: React.FC = () => {
   const [email, setEmail] = useState('zisan.shaikh@example.com');
   const [password, setPassword] = useState('Compass@2026');
   const [showPassword, setShowPassword] = useState(false);
+  const [errorNote, setErrorNote] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const hasMinLen = password.length >= 8;
   const hasAlnum = /[A-Za-z]/.test(password) && /[0-9]/.test(password);
   const hasSpecial = /[^A-Za-z0-9]/.test(password);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    signUp({ fullName, businessName, email });
+    if (isSubmitting) return;
+    setErrorNote(null);
+    setIsSubmitting(true);
+    try {
+      await signUp({ fullName, businessName, email, password });
+    } catch (err) {
+      setErrorNote(err instanceof Error ? err.message : 'Unable to create account.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -246,11 +257,18 @@ export const SignupPage: React.FC = () => {
               </div>
             </div>
 
+            {errorNote && (
+              <div className="animate-step-in px-3 py-2 rounded-md bg-danger-soft border border-danger/20 font-body text-body-sm text-danger">
+                {errorNote}
+              </div>
+            )}
+
             <button
               type="submit"
-              className="btn-tactile w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 transition-opacity mt-0.5 cursor-pointer"
+              disabled={isSubmitting}
+              className="btn-tactile w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 transition-opacity mt-0.5 cursor-pointer"
             >
-              <span>Create account</span>
+              <span>{isSubmitting ? 'Creating account…' : 'Create account'}</span>
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 arrow_forward
               </span>
