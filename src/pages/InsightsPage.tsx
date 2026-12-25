@@ -1,9 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Area,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -37,6 +41,21 @@ const DEAD_RED = '#B91C1C';
 const GRID_LINE = '#E6E4DF';
 const AXIS_INK = '#71717A';
 const LABEL_INK = '#141417';
+
+const TEAL_DOT = { r: 3, fill: '#FFFFFF', stroke: SALES_TEAL, strokeWidth: 1.5 };
+const TEAL_ACTIVE_DOT = { r: 4.5, fill: SALES_TEAL, stroke: '#FFFFFF', strokeWidth: 1.5 };
+const GREY_DOT = { r: 3, fill: '#FFFFFF', stroke: PURCHASE_GREY, strokeWidth: 1.5 };
+const GREY_ACTIVE_DOT = { r: 4.5, fill: PURCHASE_GREY, stroke: '#FFFFFF', strokeWidth: 1.5 };
+const FORECAST_LINE_DOT = { r: 3.5, fill: SALES_TEAL_SOFT, stroke: SALES_TEAL, strokeWidth: 1.75 };
+const DEMAND_TOOLTIP_CURSOR = { stroke: '#CFCBC3', strokeDasharray: '3 3', strokeWidth: 1 };
+const BAR_TOOLTIP_CURSOR = { fill: '#F2F0EC', opacity: 0.55 };
+
+interface PointLabelProps {
+  x?: string | number;
+  y?: string | number;
+  value?: string | number | boolean | null;
+  index?: number;
+}
 
 function formatWholeINR(value: number | null | undefined, fallback = '—'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
@@ -294,6 +313,8 @@ export const InsightsPage: React.FC = () => {
   const [period, setPeriod] = useState<PeriodKey>('all');
   const [showAllTop, setShowAllTop] = useState(false);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
+  const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
+  const hasLockedAnimationRef = useRef(false);
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
@@ -427,18 +448,16 @@ export const InsightsPage: React.FC = () => {
     const rows: Array<{
       axisLabel: string;
       fullLabel: string;
-      displayQty: number;
       actualQty: number | null;
       forecastQty: number | null;
       isForecast: boolean;
       totalProducts: number;
       forecastProducts: number;
     }> = periodTrends.map((m) => {
-      const qty = m.sales_quantity || 0;
+      const qty = Math.round(m.sales_quantity || 0);
       return {
         axisLabel: useShort ? m.short_label : m.label,
         fullLabel: m.label,
-        displayQty: qty,
         actualQty: qty,
         forecastQty: null,
         isForecast: false,
@@ -448,13 +467,16 @@ export const InsightsPage: React.FC = () => {
     });
 
     if (hasForecast && typeof forecastQtyRaw === 'number') {
-      const qty = Math.max(0, Math.round(forecastQtyRaw));
+      const estQty = Math.max(0, Math.round(forecastQtyRaw));
+      // Bridge the dashed line from the last actual month to the forecast estimate
+      if (rows.length > 0) {
+        rows[rows.length - 1].forecastQty = rows[rows.length - 1].actualQty;
+      }
       rows.push({
         axisLabel: `${forecastLabel} (est.)`,
         fullLabel: `Forecast · ${forecastLabel}`,
-        displayQty: qty,
         actualQty: null,
-        forecastQty: qty,
+        forecastQty: estQty,
         isForecast: true,
         totalProducts: summary?.unique_products ?? 0,
         forecastProducts: forecastedProductCount,
@@ -462,6 +484,47 @@ export const InsightsPage: React.FC = () => {
     }
     return rows;
   }, [periodTrends, hasForecast, forecastQtyRaw, forecastLabel, forecastedProductCount, summary?.unique_products]);
+
+  const lastDemandIdx = demandChartData.length - 1;
+  const renderDemandEndLabel = useCallback(
+    (props: PointLabelProps) => {
+      const { x, y, value, index } = props;
+      if (
+        value === null ||
+        value === undefined ||
+        typeof value === 'boolean' ||
+        value === '' ||
+        typeof index !== 'number'
+      ) {
+        return <g />;
+      }
+      if (index < lastDemandIdx - 1) {
+        return <g />;
+      }
+      const numX = Number(x);
+      const numY = Number(y);
+      const numVal = Number(value);
+      if (!Number.isFinite(numX) || !Number.isFinite(numY) || !Number.isFinite(numVal)) {
+        return <g />;
+      }
+      const isLast = index === lastDemandIdx;
+      return (
+        <text
+          x={numX}
+          y={numY - 10}
+          textAnchor={isLast ? 'end' : 'middle'}
+          dx={isLast ? 10 : 0}
+          fill={LABEL_INK}
+          fontSize={11}
+          fontWeight={600}
+          fontFamily="JetBrains Mono, monospace"
+        >
+          {Math.round(numVal).toLocaleString('en-IN')}
+        </text>
+      );
+    },
+    [lastDemandIdx],
+  );
 
   const demandFinding = useMemo(() => {
     if (hasForecast && typeof forecastQtyRaw === 'number') {
@@ -590,7 +653,21 @@ export const InsightsPage: React.FC = () => {
     return `${largest.label} ties up the most: ${formatWholeINR(largest.value)} (${largest.count.toLocaleString('en-IN')} products)`;
   }, [risk, hasAnyStuckStock, hasStuckValue, stuckStockData]);
 
-  const chartAnimActive = !prefersReducedMotion;
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setAllowLoadAnimation(false);
+      hasLockedAnimationRef.current = true;
+      return;
+    }
+    if (!analytics?.has_analysis || hasLockedAnimationRef.current) return;
+    const timer = window.setTimeout(() => {
+      setAllowLoadAnimation(false);
+      hasLockedAnimationRef.current = true;
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [analytics?.has_analysis, prefersReducedMotion]);
+
+  const chartAnimActive = allowLoadAnimation && !prefersReducedMotion;
   const updatedLabel = formatShortDate(analytics?.completed_at || analytics?.created_at);
   const dateRangeLabel =
     summary?.sales_start_date && summary?.sales_end_date
@@ -806,19 +883,24 @@ export const InsightsPage: React.FC = () => {
 
         {demandChartData.length === 0 ? (
           <CardEmptyState
-            icon="bar_chart"
+            icon="show_chart"
             title="No demand history yet"
             body="Upload sales records and run analysis to see monthly units sold and upcoming demand."
-            heightClass="h-[240px]"
+            heightClass="h-[200px]"
           />
         ) : (
-          <div className="w-full h-[240px] min-w-0">
+          <div className="w-full h-[200px] min-w-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <BarChart
+              <ComposedChart
                 data={demandChartData}
-                margin={{ top: 10, right: 16, left: 0, bottom: 4 }}
-                barCategoryGap="24%"
+                margin={{ top: 24, right: 24, left: 0, bottom: 4 }}
               >
+                <defs>
+                  <linearGradient id="demandTealFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={SALES_TEAL} stopOpacity={0.18} />
+                    <stop offset="100%" stopColor={SALES_TEAL} stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
@@ -835,29 +917,42 @@ export const InsightsPage: React.FC = () => {
                   width={50}
                 />
                 <Tooltip
-                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  cursor={DEMAND_TOOLTIP_CURSOR}
                   content={<DemandTooltip />}
                 />
-                <Bar
-                  dataKey="displayQty"
-                  name="Units"
-                  radius={[2, 2, 0, 0]}
-                  maxBarSize={42}
+                <Area
+                  type="monotone"
+                  dataKey="actualQty"
+                  name="Actual sold"
+                  stroke={SALES_TEAL}
+                  strokeWidth={2}
+                  fill="url(#demandTealFill)"
+                  dot={TEAL_DOT}
+                  activeDot={TEAL_ACTIVE_DOT}
+                  connectNulls={false}
+                  label={!hasForecast ? renderDemandEndLabel : false}
                   isAnimationActive={chartAnimActive}
                   animationDuration={600}
                   animationEasing="ease-out"
-                >
-                  {demandChartData.map((entry, idx) => (
-                    <Cell
-                      key={`${entry.axisLabel}-${idx}`}
-                      fill={entry.isForecast ? SALES_TEAL_SOFT : SALES_TEAL}
-                      stroke={entry.isForecast ? SALES_TEAL : undefined}
-                      strokeWidth={entry.isForecast ? 1.5 : 0}
-                      strokeDasharray={entry.isForecast ? '4 3' : undefined}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
+                />
+                {hasForecast && (
+                  <Line
+                    type="linear"
+                    dataKey="forecastQty"
+                    name="Forecast"
+                    stroke={SALES_TEAL}
+                    strokeWidth={2}
+                    strokeDasharray="5 4"
+                    dot={FORECAST_LINE_DOT}
+                    activeDot={TEAL_ACTIVE_DOT}
+                    connectNulls={false}
+                    label={renderDemandEndLabel}
+                    isAnimationActive={chartAnimActive}
+                    animationDuration={600}
+                    animationEasing="ease-out"
+                  />
+                )}
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         )}
@@ -871,11 +966,11 @@ export const InsightsPage: React.FC = () => {
             {salesPurchaseData.length > 0 && (
               <div className="flex items-center gap-3.5 shrink-0">
                 <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-accent inline-block" />
+                  <span className="w-3 h-0.5 rounded-full bg-accent inline-block" />
                   <span>Sales</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#9CA3AF] inline-block" />
+                  <span className="w-3 h-0.5 rounded-full bg-[#9CA3AF] inline-block" />
                   <span>Purchases</span>
                 </span>
               </div>
@@ -891,19 +986,17 @@ export const InsightsPage: React.FC = () => {
 
         {salesPurchaseData.length === 0 ? (
           <CardEmptyState
-            icon="bar_chart"
+            icon="show_chart"
             title="No monthly trend data yet"
-            body="Upload sales and purchase history to display monthly grouped bars."
-            heightClass="h-[240px]"
+            body="Upload sales and purchase history to display monthly trends."
+            heightClass="h-[200px]"
           />
         ) : (
-          <div className="w-full h-[240px] min-w-0">
+          <div className="w-full h-[200px] min-w-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <BarChart
+              <LineChart
                 data={salesPurchaseData}
-                margin={{ top: 10, right: 16, left: 4, bottom: 4 }}
-                barGap={4}
-                barCategoryGap="24%"
+                margin={{ top: 12, right: 20, left: 4, bottom: 4 }}
               >
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
@@ -921,30 +1014,34 @@ export const InsightsPage: React.FC = () => {
                   width={62}
                 />
                 <Tooltip
-                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  cursor={DEMAND_TOOLTIP_CURSOR}
                   content={<SalesPurchaseTooltip />}
                 />
-                <Bar
+                <Line
+                  type="monotone"
                   dataKey="salesValue"
                   name="Sales"
-                  fill={SALES_TEAL}
-                  radius={[2, 2, 0, 0]}
-                  maxBarSize={28}
+                  stroke={SALES_TEAL}
+                  strokeWidth={2}
+                  dot={TEAL_DOT}
+                  activeDot={TEAL_ACTIVE_DOT}
                   isAnimationActive={chartAnimActive}
                   animationDuration={600}
                   animationEasing="ease-out"
                 />
-                <Bar
+                <Line
+                  type="monotone"
                   dataKey="purchaseValue"
                   name="Purchases"
-                  fill={PURCHASE_GREY}
-                  radius={[2, 2, 0, 0]}
-                  maxBarSize={28}
+                  stroke={PURCHASE_GREY}
+                  strokeWidth={2}
+                  dot={GREY_DOT}
+                  activeDot={GREY_ACTIVE_DOT}
                   isAnimationActive={chartAnimActive}
                   animationDuration={600}
                   animationEasing="ease-out"
                 />
-              </BarChart>
+              </LineChart>
             </ResponsiveContainer>
           </div>
         )}
@@ -1026,7 +1123,7 @@ export const InsightsPage: React.FC = () => {
                       <div
                         className={`h-full rounded-[2px] ${
                           index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
-                        } ${prefersReducedMotion ? '' : 'animate-bar-x transition-opacity'}`}
+                        } ${chartAnimActive ? 'animate-bar-x transition-opacity' : 'transition-opacity'}`}
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
@@ -1100,7 +1197,7 @@ export const InsightsPage: React.FC = () => {
                   tick={{ fill: LABEL_INK, fontSize: 12.5, fontFamily: 'Public Sans, sans-serif' }}
                 />
                 <Tooltip
-                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  cursor={BAR_TOOLTIP_CURSOR}
                   content={<StuckStockTooltip />}
                 />
                 <Bar
