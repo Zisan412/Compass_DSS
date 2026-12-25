@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
-  ComposedChart,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -16,14 +16,17 @@ import {
 import {
   type LatestAnalyticsResponse,
   type ProductAnalyticsItem,
+  type ReorderLatestResponse,
   type RiskLatestResponse,
   getLatestAnalyticsApi,
   getLatestRiskSummaryApi,
   getProductPerformanceApi,
+  getReorderSummaryApi,
   runAnalyticsApi,
   runRiskAnalysisApi,
 } from '../api/analytics';
 import { getStoredTokens } from '../api/client';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { EditorialSelect, type EditorialSelectOption } from '../components/EditorialSelect';
 import { useCompass } from '../context/CompassContext';
@@ -46,7 +49,6 @@ const TEAL_DOT = { r: 3, fill: '#FFFFFF', stroke: SALES_TEAL, strokeWidth: 1.5 }
 const TEAL_ACTIVE_DOT = { r: 4.5, fill: SALES_TEAL, stroke: '#FFFFFF', strokeWidth: 1.5 };
 const GREY_DOT = { r: 3, fill: '#FFFFFF', stroke: PURCHASE_GREY, strokeWidth: 1.5 };
 const GREY_ACTIVE_DOT = { r: 4.5, fill: PURCHASE_GREY, stroke: '#FFFFFF', strokeWidth: 1.5 };
-const FORECAST_LINE_DOT = { r: 3.5, fill: SALES_TEAL_SOFT, stroke: SALES_TEAL, strokeWidth: 1.75 };
 const DEMAND_TOOLTIP_CURSOR = { stroke: '#CFCBC3', strokeDasharray: '3 3', strokeWidth: 1 };
 const BAR_TOOLTIP_CURSOR = { fill: '#F2F0EC', opacity: 0.55 };
 
@@ -64,6 +66,46 @@ function formatWholeINR(value: number | null | undefined, fallback = '—'): str
   const rounded = Math.round(value);
   const sign = rounded < 0 ? '-' : '';
   return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
+}
+
+function niceRoundStep(span: number): number {
+  if (span <= 0) return 10_000;
+  const raw = span / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  if (norm <= 1) return mag;
+  if (norm <= 2) return 2 * mag;
+  if (norm <= 5) return 5 * mag;
+  return 10 * mag;
+}
+
+function computeNearMinDomain(values: number[]): {
+  domain: [number, number | 'auto'];
+  startsAt: number | null;
+} {
+  const positives = values.filter((v) => Number.isFinite(v) && v > 0);
+  if (positives.length === 0) {
+    return { domain: [0, 'auto'], startsAt: null };
+  }
+  const minVal = Math.min(...positives);
+  const maxVal = Math.max(...positives);
+  const hasZero = values.some((v) => v === 0);
+  if (hasZero || maxVal <= minVal) {
+    return { domain: [0, 'auto'], startsAt: null };
+  }
+  const span = maxVal - minVal;
+  // Only zoom the axis if the lowest value is meaningfully above zero
+  if (minVal < maxVal * 0.25) {
+    return { domain: [0, 'auto'], startsAt: null };
+  }
+  const step = niceRoundStep(Math.max(span, maxVal * 0.15));
+  const rawMin = minVal - Math.max(span * 0.3, step * 0.5);
+  const floorMin = Math.max(0, Math.floor(rawMin / step) * step);
+  const ceilMax = Math.ceil((maxVal + Math.max(span * 0.2, step * 0.35)) / step) * step;
+  return {
+    domain: [floorMin, ceilMax],
+    startsAt: floorMin > 0 ? floorMin : null,
+  };
 }
 
 function formatCompactUnits(value: number): string {
@@ -144,10 +186,7 @@ const DemandTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
     | {
         fullLabel?: string;
         actualQty?: number | null;
-        forecastQty?: number | null;
-        isForecast?: boolean;
         totalProducts?: number;
-        forecastProducts?: number;
       }
     | undefined;
   if (!row) return null;
@@ -155,45 +194,25 @@ const DemandTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
   return (
     <div className="bg-surface border border-line rounded-md px-3 py-2 shadow-sm max-w-[260px]">
       <div className="font-label text-[12px] font-semibold text-ink mb-1">{row.fullLabel || ''}</div>
-      {row.isForecast ? (
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-center justify-between gap-4 font-mono text-[12px] text-ink tabular-nums">
-            <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
-              <span
-                className="w-2.5 h-2.5 rounded-[2px] border border-dashed inline-block shrink-0"
-                style={{ backgroundColor: SALES_TEAL_SOFT, borderColor: SALES_TEAL }}
-              />
-              Forecast
-            </span>
-            <span className="font-semibold">
-              {formatQuantity(Math.round(row.forecastQty ?? 0), 'units')}
-            </span>
-          </div>
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center justify-between gap-4 font-mono text-[12px] text-ink tabular-nums">
+          <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
+            <span
+              className="w-2.5 h-2.5 rounded-[2px] inline-block shrink-0"
+              style={{ backgroundColor: SALES_TEAL }}
+            />
+            Actual sold
+          </span>
+          <span className="font-semibold">
+            {formatQuantity(Math.round(row.actualQty ?? 0), 'units')}
+          </span>
+        </div>
+        {(row.totalProducts ?? 0) > 0 && (
           <div className="font-body text-[11px] text-ink-subtle pt-0.5">
-            Based on past sales · {(row.forecastProducts ?? 0).toLocaleString('en-IN')} products
+            All {(row.totalProducts ?? 0).toLocaleString('en-IN')} products
           </div>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-center justify-between gap-4 font-mono text-[12px] text-ink tabular-nums">
-            <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
-              <span
-                className="w-2.5 h-2.5 rounded-[2px] inline-block shrink-0"
-                style={{ backgroundColor: SALES_TEAL }}
-              />
-              Actual sold
-            </span>
-            <span className="font-semibold">
-              {formatQuantity(Math.round(row.actualQty ?? 0), 'units')}
-            </span>
-          </div>
-          {(row.totalProducts ?? 0) > 0 && (
-            <div className="font-body text-[11px] text-ink-subtle pt-0.5">
-              All {(row.totalProducts ?? 0).toLocaleString('en-IN')} products
-            </div>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };
@@ -305,6 +324,7 @@ export const InsightsPage: React.FC = () => {
   const [analytics, setAnalytics] = useState<LatestAnalyticsResponse | null>(null);
   const [productsFallback, setProductsFallback] = useState<ProductAnalyticsItem[]>([]);
   const [riskSummary, setRiskSummary] = useState<RiskLatestResponse | null>(null);
+  const [reorderSummary, setReorderSummary] = useState<ReorderLatestResponse | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [runningAnalysis, setRunningAnalysis] = useState(false);
@@ -326,6 +346,7 @@ export const InsightsPage: React.FC = () => {
       setAnalytics(null);
       setProductsFallback([]);
       setRiskSummary(null);
+      setReorderSummary(null);
       return;
     }
 
@@ -337,20 +358,23 @@ export const InsightsPage: React.FC = () => {
       if (!latest.has_analysis || !latest.analysis_id) {
         setProductsFallback([]);
         setRiskSummary(null);
+        setReorderSummary(null);
         return;
       }
 
       const needsProductFallback =
         !latest.highlights?.top_selling_by_value || latest.highlights.top_selling_by_value.length === 0;
 
-      const [riskSettled, prodSettled] = await Promise.allSettled([
+      const [riskSettled, reorderSettled, prodSettled] = await Promise.allSettled([
         getLatestRiskSummaryApi(latest.analysis_id),
+        getReorderSummaryApi(latest.analysis_id),
         needsProductFallback
           ? getProductPerformanceApi({ limit: 1000, analysis_id: latest.analysis_id })
           : Promise.resolve(null),
       ]);
 
       setRiskSummary(riskSettled.status === 'fulfilled' ? riskSettled.value : null);
+      setReorderSummary(reorderSettled.status === 'fulfilled' ? reorderSettled.value : null);
       if (prodSettled.status === 'fulfilled' && prodSettled.value) {
         setProductsFallback(prodSettled.value.products || []);
       } else {
@@ -433,8 +457,30 @@ export const InsightsPage: React.FC = () => {
   const summary = analytics?.summary ?? null;
   const fcOverview = analytics?.forecasting_overview ?? null;
   const risk = riskSummary?.has_risk_analysis ? riskSummary.summary ?? null : null;
+  const reorder = reorderSummary?.has_reorder_analysis ? reorderSummary.summary ?? null : null;
+  const reorderCount = reorder?.products_requiring_reorder ?? null;
 
-  // --- 1. Demand forecast ---
+  // --- Summary strip metrics (6-month window from API monthly_trends) ---
+  const recentWindow = useMemo(() => allTrends.slice(-6), [allTrends]);
+  const recentWindowMonths = recentWindow.length;
+  const recentSalesValue = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.sales_value || 0), 0),
+    [recentWindow],
+  );
+  const recentSalesUnits = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.sales_quantity || 0), 0),
+    [recentWindow],
+  );
+  const recentPurchaseValue = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.purchase_value || 0), 0),
+    [recentWindow],
+  );
+  const recentPurchaseUnits = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
+    [recentWindow],
+  );
+
+  // --- 1. Demand forecast (actuals cover ALL products; forecast covers only forecasted SKUs, so kept separate) ---
   const forecastQtyRaw = fcOverview?.total_predicted_next_period_quantity;
   const hasForecast =
     typeof forecastQtyRaw === 'number' &&
@@ -445,45 +491,13 @@ export const InsightsPage: React.FC = () => {
 
   const demandChartData = useMemo(() => {
     const useShort = periodTrends.length > 8;
-    const rows: Array<{
-      axisLabel: string;
-      fullLabel: string;
-      actualQty: number | null;
-      forecastQty: number | null;
-      isForecast: boolean;
-      totalProducts: number;
-      forecastProducts: number;
-    }> = periodTrends.map((m) => {
-      const qty = Math.round(m.sales_quantity || 0);
-      return {
-        axisLabel: useShort ? m.short_label : m.label,
-        fullLabel: m.label,
-        actualQty: qty,
-        forecastQty: null,
-        isForecast: false,
-        totalProducts: summary?.unique_products ?? 0,
-        forecastProducts: 0,
-      };
-    });
-
-    if (hasForecast && typeof forecastQtyRaw === 'number') {
-      const estQty = Math.max(0, Math.round(forecastQtyRaw));
-      // Bridge the dashed line from the last actual month to the forecast estimate
-      if (rows.length > 0) {
-        rows[rows.length - 1].forecastQty = rows[rows.length - 1].actualQty;
-      }
-      rows.push({
-        axisLabel: `${forecastLabel} (est.)`,
-        fullLabel: `Forecast · ${forecastLabel}`,
-        actualQty: null,
-        forecastQty: estQty,
-        isForecast: true,
-        totalProducts: summary?.unique_products ?? 0,
-        forecastProducts: forecastedProductCount,
-      });
-    }
-    return rows;
-  }, [periodTrends, hasForecast, forecastQtyRaw, forecastLabel, forecastedProductCount, summary?.unique_products]);
+    return periodTrends.map((m) => ({
+      axisLabel: useShort ? m.short_label : m.label,
+      fullLabel: m.label,
+      actualQty: Math.round(m.sales_quantity || 0),
+      totalProducts: summary?.unique_products ?? 0,
+    }));
+  }, [periodTrends, summary?.unique_products]);
 
   const lastDemandIdx = demandChartData.length - 1;
   const renderDemandEndLabel = useCallback(
@@ -513,7 +527,7 @@ export const InsightsPage: React.FC = () => {
           x={numX}
           y={numY - 10}
           textAnchor={isLast ? 'end' : 'middle'}
-          dx={isLast ? 10 : 0}
+          dx={isLast ? 8 : 0}
           fill={LABEL_INK}
           fontSize={11}
           fontWeight={600}
@@ -527,16 +541,16 @@ export const InsightsPage: React.FC = () => {
   );
 
   const demandFinding = useMemo(() => {
-    if (hasForecast && typeof forecastQtyRaw === 'number') {
-      return `Forecast: ${Math.round(forecastQtyRaw).toLocaleString('en-IN')} units for ${forecastLabel} (${forecastedProductCount.toLocaleString('en-IN')} products)`;
-    }
     if (periodTrends.length > 0) {
       const totalUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
       const avgUnits = Math.round(totalUnits / periodTrends.length);
-      return `Monthly demand averaged ${avgUnits.toLocaleString('en-IN')} units (${periodTrends.length} months)`;
+      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${summary?.unique_products.toLocaleString('en-IN') ?? 0} products`;
+    }
+    if (hasForecast && typeof forecastQtyRaw === 'number') {
+      return `Forecast: ${Math.round(forecastQtyRaw).toLocaleString('en-IN')} units for ${forecastLabel}`;
     }
     return 'No demand data available yet';
-  }, [hasForecast, forecastQtyRaw, forecastLabel, forecastedProductCount, periodTrends]);
+  }, [periodTrends, summary?.unique_products, hasForecast, forecastQtyRaw, forecastLabel]);
 
   // --- 2. Sales vs Purchases ---
   const salesPurchaseData = useMemo(() => {
@@ -548,6 +562,14 @@ export const InsightsPage: React.FC = () => {
       purchaseValue: m.purchase_value || 0,
     }));
   }, [periodTrends]);
+
+  const salesPurchScale = useMemo(
+    () =>
+      computeNearMinDomain(
+        salesPurchaseData.flatMap((d) => [d.salesValue, d.purchaseValue]),
+      ),
+    [salesPurchaseData],
+  );
 
   const salesPurchaseFinding = useMemo(() => {
     if (periodTrends.length === 0) {
@@ -652,6 +674,50 @@ export const InsightsPage: React.FC = () => {
     const largest = [...stuckStockData].sort((a, b) => b.value - a.value)[0];
     return `${largest.label} ties up the most: ${formatWholeINR(largest.value)} (${largest.count.toLocaleString('en-IN')} products)`;
   }, [risk, hasAnyStuckStock, hasStuckValue, stuckStockData]);
+
+  const renderStuckBarLabel = useCallback(
+    (props: PointLabelProps & { width?: string | number; height?: string | number }) => {
+      const { x, y, width, height, index } = props;
+      if (typeof index !== 'number') return <g />;
+      const row = stuckStockData[index];
+      if (!row) return <g />;
+      const numX = Number(x);
+      const numY = Number(y);
+      const numW = Number(width);
+      const numH = Number(height);
+      if (!Number.isFinite(numX) || !Number.isFinite(numY) || !Number.isFinite(numW) || !Number.isFinite(numH)) {
+        return <g />;
+      }
+      const text = hasStuckValue
+        ? `${formatWholeINR(row.value)} · ${row.count.toLocaleString('en-IN')} products`
+        : `${row.count.toLocaleString('en-IN')} products`;
+      return (
+        <text
+          x={numX + numW + 8}
+          y={numY + numH / 2 + 4}
+          fill={LABEL_INK}
+          fontSize={11.5}
+          fontFamily="JetBrains Mono, monospace"
+        >
+          {text}
+        </text>
+      );
+    },
+    [stuckStockData, hasStuckValue],
+  );
+
+  // Action line data helpers
+  const periodSalesTotal = useMemo(
+    () => periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0),
+    [periodTrends],
+  );
+  const periodPurchTotal = useMemo(
+    () => periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0),
+    [periodTrends],
+  );
+  const excessCount = risk?.overlapping_diagnostics.excess_stock_products ?? 0;
+  const slowCount = risk?.overlapping_diagnostics.slow_moving_products ?? 0;
+  const deadCount = risk?.overlapping_diagnostics.dead_stock_products ?? 0;
 
   useEffect(() => {
     if (prefersReducedMotion) {
@@ -866,32 +932,133 @@ export const InsightsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Summary strip below header (matching Home KPI strip style exactly) */}
+      <section
+        aria-label="Insights summary metrics"
+        className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
+      >
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentSalesValue)}>
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Sales` : 'Recent Sales'}
+          </span>
+          <AnimatedNumber
+            value={recentSalesValue}
+            format={(n) => formatCompactINR(n, '—')}
+            className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+          />
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">
+            {formatQuantity(recentSalesUnits, 'units')} sold
+          </span>
+        </div>
+
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentPurchaseValue)}>
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Purchases` : 'Recent Purchases'}
+          </span>
+          <AnimatedNumber
+            value={recentPurchaseValue}
+            format={(n) => formatCompactINR(n, '—')}
+            className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+          />
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">
+            {formatQuantity(recentPurchaseUnits, 'units')} received
+          </span>
+        </div>
+
+        <div className="px-5 py-4 flex flex-col gap-1">
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+            {hasForecast ? `${forecastLabel} forecast (units)` : 'Next forecast (units)'}
+          </span>
+          {hasForecast && typeof forecastQtyRaw === 'number' ? (
+            <AnimatedNumber
+              value={Math.round(forecastQtyRaw)}
+              className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+            />
+          ) : (
+            <span className="font-mono text-kpi text-ink-subtle tabular-nums">—</span>
+          )}
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">
+            {hasForecast
+              ? `${forecastedProductCount.toLocaleString('en-IN')} products · Based on past sales`
+              : 'Based on past sales'}
+          </span>
+        </div>
+
+        <div className="px-5 py-4 flex flex-col gap-1">
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Products to reorder</span>
+          {reorderCount !== null ? (
+            <AnimatedNumber
+              value={reorderCount}
+              className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+            />
+          ) : (
+            <span className="font-mono text-kpi text-ink-subtle tabular-nums">—</span>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate('recommendations')}
+            className="text-left font-body text-body-sm text-accent hover:underline whitespace-nowrap w-fit cursor-pointer"
+          >
+            {reorderCount !== null ? 'Review reorder list' : 'Open Recommendations'}
+          </button>
+        </div>
+      </section>
+
       {/* 1. Demand forecast */}
       <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
-        <header className="flex flex-col gap-0.5 min-w-0">
-          <div className="flex items-baseline justify-between gap-3 min-w-0">
+        <header className="flex flex-wrap items-start justify-between gap-4 min-w-0">
+          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
             <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Demand forecast</span>
-            <span className="font-body text-body-sm text-ink-subtle whitespace-nowrap">Based on past sales</span>
+            <h2
+              className="font-display text-[18px] leading-[24px] tracking-[-0.015em] font-semibold text-ink truncate"
+              title={demandFinding}
+            >
+              {demandFinding}
+            </h2>
+            <p className="font-body text-body-sm text-ink-muted">
+              Based on past sales
+              {reorderCount !== null && reorderCount > 0 ? (
+                <>
+                  {' · '}
+                  <button
+                    type="button"
+                    onClick={() => navigate('recommendations')}
+                    className="text-accent hover:underline cursor-pointer"
+                  >
+                    Review reorder list ({reorderCount.toLocaleString('en-IN')})
+                  </button>
+                </>
+              ) : (
+                ' · Separate SKU scope prevents joining forecast to all-product history.'
+              )}
+            </p>
           </div>
-          <h2
-            className="font-display text-[18px] leading-[24px] tracking-[-0.015em] font-semibold text-ink truncate"
-            title={demandFinding}
-          >
-            {demandFinding}
-          </h2>
+          {hasForecast && typeof forecastQtyRaw === 'number' && (
+            <div className="flex flex-col items-end shrink-0">
+              <span className="font-label text-[11.5px] text-ink-muted whitespace-nowrap">
+                {forecastLabel} forecast (separate)
+              </span>
+              <span className="font-mono text-[20px] leading-[24px] font-semibold text-ink tabular-nums whitespace-nowrap">
+                {Math.round(forecastQtyRaw).toLocaleString('en-IN')} units
+              </span>
+              <span className="font-body text-[11.5px] text-ink-subtle tabular-nums whitespace-nowrap">
+                {forecastedProductCount.toLocaleString('en-IN')} products covered
+              </span>
+            </div>
+          )}
         </header>
 
         {demandChartData.length === 0 ? (
           <CardEmptyState
             icon="show_chart"
             title="No demand history yet"
-            body="Upload sales records and run analysis to see monthly units sold and upcoming demand."
+            body="Upload sales records and run analysis to see monthly units sold."
             heightClass="h-[200px]"
           />
         ) : (
           <div className="w-full h-[200px] min-w-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <ComposedChart
+              <AreaChart
                 data={demandChartData}
                 margin={{ top: 24, right: 24, left: 0, bottom: 4 }}
               >
@@ -929,30 +1096,12 @@ export const InsightsPage: React.FC = () => {
                   fill="url(#demandTealFill)"
                   dot={TEAL_DOT}
                   activeDot={TEAL_ACTIVE_DOT}
-                  connectNulls={false}
-                  label={!hasForecast ? renderDemandEndLabel : false}
+                  label={renderDemandEndLabel}
                   isAnimationActive={chartAnimActive}
                   animationDuration={600}
                   animationEasing="ease-out"
                 />
-                {hasForecast && (
-                  <Line
-                    type="linear"
-                    dataKey="forecastQty"
-                    name="Forecast"
-                    stroke={SALES_TEAL}
-                    strokeWidth={2}
-                    strokeDasharray="5 4"
-                    dot={FORECAST_LINE_DOT}
-                    activeDot={TEAL_ACTIVE_DOT}
-                    connectNulls={false}
-                    label={renderDemandEndLabel}
-                    isAnimationActive={chartAnimActive}
-                    animationDuration={600}
-                    animationEasing="ease-out"
-                  />
-                )}
-              </ComposedChart>
+              </AreaChart>
             </ResponsiveContainer>
           </div>
         )}
@@ -961,10 +1110,15 @@ export const InsightsPage: React.FC = () => {
       {/* 2. Sales vs Purchases */}
       <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
         <header className="flex flex-col gap-0.5 min-w-0">
-          <div className="flex items-center justify-between gap-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
             <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Sales vs Purchases</span>
             {salesPurchaseData.length > 0 && (
-              <div className="flex items-center gap-3.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-3.5 shrink-0">
+                {salesPurchScale.startsAt !== null && (
+                  <span className="font-body text-[11.5px] text-ink-subtle tabular-nums whitespace-nowrap">
+                    Y-axis starts at {formatCompactINR(salesPurchScale.startsAt)}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
                   <span className="w-3 h-0.5 rounded-full bg-accent inline-block" />
                   <span>Sales</span>
@@ -982,6 +1136,22 @@ export const InsightsPage: React.FC = () => {
           >
             {salesPurchaseFinding}
           </h2>
+          <p className="font-body text-body-sm text-ink-muted">
+            {periodTrends.length === 0
+              ? 'Upload sales and purchase history to track cash balance.'
+              : periodPurchTotal > periodSalesTotal
+                ? 'Purchases exceeded sales in this window · '
+                : 'Track monthly balance against restock spend · '}
+            {periodTrends.length > 0 && (
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="text-accent hover:underline cursor-pointer"
+              >
+                {periodPurchTotal > periodSalesTotal ? 'Review reorder list' : 'Check stock runway & reorders'}
+              </button>
+            )}
+          </p>
         </header>
 
         {salesPurchaseData.length === 0 ? (
@@ -1007,6 +1177,7 @@ export const InsightsPage: React.FC = () => {
                   dy={6}
                 />
                 <YAxis
+                  domain={salesPurchScale.domain}
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(v: number) => formatAxisINR(v)}
@@ -1068,6 +1239,18 @@ export const InsightsPage: React.FC = () => {
           >
             {top10Finding}
           </h2>
+          {top10Products.length > 0 && (
+            <p className="font-body text-body-sm text-ink-muted">
+              Keep top sellers stocked ·{' '}
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="text-accent hover:underline cursor-pointer"
+              >
+                Review reorder list
+              </button>
+            </p>
+          )}
         </header>
 
         {top10Products.length === 0 ? (
@@ -1135,7 +1318,7 @@ export const InsightsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 4. Stuck stock (160px high, thin bars) */}
+      {/* 4. Stuck stock (160px high, thin bars with value and product count labels at bar end) */}
       <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
         <header className="flex flex-col gap-0.5 min-w-0">
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Stuck stock</span>
@@ -1145,6 +1328,19 @@ export const InsightsPage: React.FC = () => {
           >
             {stuckStockFinding}
           </h2>
+          {risk && (
+            <p className="font-body text-body-sm text-ink-muted tabular-nums">
+              {excessCount.toLocaleString('en-IN')} excess · {slowCount.toLocaleString('en-IN')} slow-moving ·{' '}
+              {deadCount.toLocaleString('en-IN')} dead stock ·{' '}
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="text-accent hover:underline cursor-pointer"
+              >
+                Review reorder list
+              </button>
+            </p>
+          )}
         </header>
 
         {!risk ? (
@@ -1177,7 +1373,7 @@ export const InsightsPage: React.FC = () => {
               <BarChart
                 data={stuckStockData}
                 layout="vertical"
-                margin={{ top: 6, right: 24, left: 4, bottom: 4 }}
+                margin={{ top: 6, right: 175, left: 4, bottom: 4 }}
                 barCategoryGap="36%"
               >
                 <CartesianGrid horizontal={false} stroke={GRID_LINE} strokeDasharray="3 3" />
@@ -1205,6 +1401,7 @@ export const InsightsPage: React.FC = () => {
                   name={hasStuckValue ? 'Stock value' : 'Products'}
                   radius={[0, 2, 2, 0]}
                   barSize={14}
+                  label={renderStuckBarLabel}
                   isAnimationActive={chartAnimActive}
                   animationDuration={600}
                   animationEasing="ease-out"
