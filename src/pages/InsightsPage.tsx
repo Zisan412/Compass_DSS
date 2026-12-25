@@ -32,12 +32,18 @@ type PeriodKey = '3m' | '6m' | '12m' | '24m' | 'all';
 type MetricMode = 'value' | 'units';
 type RiskSubTab = 'stockouts' | 'excess' | 'slow' | 'dead';
 
+// Consistent semantic chart palette
 const SALES_COLOR = '#0F766E';
 const PURCHASE_COLOR = '#9CA3AF';
 const MEDIUM_TEAL = '#2DD4BF';
 const WARN_AMBER = '#B45309';
+const HIGH_AMBER = '#D97706';
 const DANGER_RED = '#B91C1C';
+const INK_CHECK = '#141417';
+const SLATE_MED = '#64748B';
+const OK_GREEN = '#15803D';
 const NEUTRAL_GREY = '#9CA3AF';
+const LIGHT_GREY = '#D4D4D8';
 
 function formatWholeINR(value: number | null | undefined, fallback = '—'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
@@ -77,7 +83,7 @@ function riskBadgeClass(level: string): string {
     case 'MEDIUM':
       return 'bg-surface-muted border border-line text-ink';
     case 'LOW':
-      return 'bg-accent-soft text-accent';
+      return 'bg-accent-soft text-ok';
     default:
       return 'bg-rail text-ink-muted';
   }
@@ -95,6 +101,7 @@ interface DonutCardProps {
   subtitle: string;
   centerLabel: string;
   segments: DonutSegment[];
+  caption?: string;
   emptyIcon: string;
   emptyTitle: string;
   emptyBody: string;
@@ -107,6 +114,7 @@ const DonutCard: React.FC<DonutCardProps> = ({
   subtitle,
   centerLabel,
   segments,
+  caption,
   emptyIcon,
   emptyTitle,
   emptyBody,
@@ -115,7 +123,7 @@ const DonutCard: React.FC<DonutCardProps> = ({
 }) => {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const total = segments.reduce((s, seg) => s + seg.count, 0);
-  const radius = 50;
+  const radius = 56;
   const circumference = 2 * Math.PI * radius;
   let offset = 0;
   const arcs = segments.map((seg) => {
@@ -127,14 +135,14 @@ const DonutCard: React.FC<DonutCardProps> = ({
   });
 
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
       <div className="flex items-baseline justify-between gap-2 min-w-0">
         <h2 className="font-display text-section-title text-ink truncate">{title}</h2>
         <span className="font-body text-body-sm text-ink-muted whitespace-nowrap shrink-0">{subtitle}</span>
       </div>
 
       {total === 0 ? (
-        <div className="flex-1 min-h-[196px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+        <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
           <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
             {emptyIcon}
           </span>
@@ -143,28 +151,28 @@ const DonutCard: React.FC<DonutCardProps> = ({
           {emptyAction}
         </div>
       ) : (
-        <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 min-w-0">
-          <div className="relative w-36 h-36 shrink-0">
+        <div className="flex-1 flex flex-col sm:flex-row items-center gap-7 min-w-0 py-1">
+          <div className="relative w-44 h-44 shrink-0">
             <svg
-              viewBox="0 0 140 140"
+              viewBox="0 0 156 156"
               className="w-full h-full -rotate-90"
               role="img"
               aria-label={title}
             >
-              <circle cx="70" cy="70" r={radius} fill="none" stroke="#F2F0EC" strokeWidth="18" />
+              <circle cx="78" cy="78" r={radius} fill="none" stroke="#F2F0EC" strokeWidth="20" />
               {arcs.map((arc) =>
                 arc.len > 0 ? (
                   <circle
                     key={arc.key}
-                    cx="70"
-                    cy="70"
+                    cx="78"
+                    cy="78"
                     r={radius}
                     fill="none"
                     stroke={arc.color}
-                    strokeWidth={hoveredKey === arc.key ? 20 : 18}
+                    strokeWidth={hoveredKey === arc.key ? 22 : 20}
                     strokeDasharray={`${arc.len} ${circumference}`}
                     strokeDashoffset={arc.offset}
-                    opacity={hoveredKey === null || hoveredKey === arc.key ? 1 : 0.45}
+                    opacity={hoveredKey === null || hoveredKey === arc.key ? 1 : 0.4}
                     className="transition-all duration-150 cursor-pointer"
                     onMouseEnter={(e) => {
                       setHoveredKey(arc.key);
@@ -195,14 +203,14 @@ const DonutCard: React.FC<DonutCardProps> = ({
               )}
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="font-mono text-section-title font-semibold text-ink tabular-nums leading-tight">
+              <span className="font-mono text-kpi font-semibold text-ink tabular-nums leading-tight">
                 {total.toLocaleString('en-IN')}
               </span>
-              <span className="font-body text-[11.5px] text-ink-muted leading-tight">{centerLabel}</span>
+              <span className="font-body text-[12px] text-ink-muted leading-tight">{centerLabel}</span>
             </div>
           </div>
 
-          <ul className="w-full flex-1 min-w-0 flex flex-col gap-2">
+          <ul className="w-full flex-1 min-w-0 flex flex-col gap-2.5">
             {arcs.map((seg) => (
               <li
                 key={seg.key}
@@ -230,7 +238,7 @@ const DonutCard: React.FC<DonutCardProps> = ({
                   setHoveredKey(null);
                   setTooltip(null);
                 }}
-                className={`flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors cursor-default ${
+                className={`flex items-center justify-between gap-2 rounded px-1.5 py-1 transition-colors cursor-default ${
                   hoveredKey === seg.key ? 'bg-surface-muted' : ''
                 }`}
               >
@@ -241,7 +249,7 @@ const DonutCard: React.FC<DonutCardProps> = ({
                   />
                   <span className="font-label text-label-sm text-ink truncate">{seg.label}</span>
                 </span>
-                <span className="inline-flex items-baseline gap-2 shrink-0 tabular-nums font-mono text-[12px]">
+                <span className="inline-flex items-baseline gap-2.5 shrink-0 tabular-nums font-mono text-[12px]">
                   <span className="text-ink font-medium">{seg.count.toLocaleString('en-IN')}</span>
                   <span className="text-ink-muted w-11 text-right">{seg.sharePct.toFixed(1)}%</span>
                 </span>
@@ -249,6 +257,12 @@ const DonutCard: React.FC<DonutCardProps> = ({
             ))}
           </ul>
         </div>
+      )}
+
+      {caption && total > 0 && (
+        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
+          {caption}
+        </p>
       )}
     </section>
   );
@@ -266,6 +280,7 @@ interface HorizontalBarCardProps {
   title: string;
   subtitle: string;
   items: HorizontalBarItem[];
+  caption?: string;
   barColor?: string;
   headerRight?: React.ReactNode;
   emptyIcon: string;
@@ -278,6 +293,7 @@ const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
   title,
   subtitle,
   items,
+  caption,
   barColor = SALES_COLOR,
   headerRight,
   emptyIcon,
@@ -288,7 +304,7 @@ const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
   const maxVal = Math.max(1, ...items.map((i) => i.value));
 
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
+    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
       <header className="flex flex-wrap items-start justify-between gap-2 min-w-0">
         <div className="flex flex-col gap-0.5 min-w-0">
           <h2 className="font-display text-section-title text-ink truncate">{title}</h2>
@@ -298,7 +314,7 @@ const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
       </header>
 
       {items.length === 0 ? (
-        <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
           <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
             {emptyIcon}
           </span>
@@ -306,7 +322,7 @@ const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
           <p className="font-body text-body-sm text-ink-muted max-w-xs">{emptyBody}</p>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col justify-center gap-3 min-w-0">
+        <div className="flex-1 flex flex-col justify-center gap-3.5 min-w-0">
           {items.map((item, idx) => {
             const pct = Math.max(3, Math.round((item.value / maxVal) * 100));
             return (
@@ -343,7 +359,7 @@ const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
                     {item.displayValue}
                   </span>
                 </div>
-                <div className="w-full h-2 rounded-[2px] bg-rail overflow-hidden">
+                <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                   <div
                     className="h-full rounded-[2px] transition-opacity"
                     style={{
@@ -358,108 +374,98 @@ const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
           })}
         </div>
       )}
+
+      {caption && items.length > 0 && (
+        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
+          {caption}
+        </p>
+      )}
     </section>
   );
 };
 
-interface ActualVsForecastChartProps {
+interface ActualAndForecastCardProps {
   trends: MonthlyTrendPoint[];
+  totalProductsCount: number;
   forecastDate: string | null | undefined;
   predictedQty: number | null;
   forecastedSkuCount: number;
+  caption: string;
   setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
 }
 
-const ActualVsForecastChart: React.FC<ActualVsForecastChartProps> = ({
+/**
+ * Actual monthly demand covers all products from monthly_trends, whereas the
+ * next-period forecast covers only forecasted SKUs. Per scope alignment rules,
+ * the two are NOT joined into one line; the forecast is rendered separately.
+ */
+const ActualAndForecastCard: React.FC<ActualAndForecastCardProps> = ({
   trends,
+  totalProductsCount,
   forecastDate,
   predictedQty,
   forecastedSkuCount,
+  caption,
   setTooltip,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  const forecastLabel = forecastDate ? `${forecastDate.slice(0, 7)}*` : 'Next*';
   const hasForecast = Boolean(forecastDate && predictedQty !== null && Number.isFinite(predictedQty));
 
-  const points = [
-    ...trends.map((m) => ({
-      key: m.month,
-      label: trends.length > 7 ? m.short_label : m.label,
-      fullLabel: m.label,
-      qty: m.sales_quantity,
-      isForecast: false,
-    })),
-    ...(hasForecast
-      ? [
-          {
-            key: 'forecast-next',
-            label: forecastLabel,
-            fullLabel: `${forecastDate} (Forecast)`,
-            qty: predictedQty as number,
-            isForecast: true,
-          },
-        ]
-      : []),
-  ];
-
   const svgW = 600;
-  const svgH = 236;
+  const svgH = 264;
   const padLeft = 52;
-  const padRight = 24;
-  const padTop = 26;
-  const padBottom = 192;
+  const padRight = 22;
+  const padTop = 22;
+  const padBottom = 220;
   const plotW = svgW - padLeft - padRight;
   const plotH = padBottom - padTop;
 
-  const maxQty = Math.max(1, ...points.map((p) => p.qty));
+  const maxQty = Math.max(1, ...trends.map((m) => m.sales_quantity || 0));
   const scaleMax = maxQty * 1.18;
-  const count = Math.max(points.length - 1, 1);
+  const count = Math.max(trends.length - 1, 1);
 
-  const coords = points.map((pt, i) => ({
-    ...pt,
-    x: points.length === 1 ? padLeft + plotW / 2 : Math.round(padLeft + 16 + (i / count) * (plotW - 32)),
-    y: Math.round(padBottom - (pt.qty / scaleMax) * plotH),
+  const coords = trends.map((m, i) => ({
+    key: m.month,
+    label: trends.length > 7 ? m.short_label : m.label,
+    fullLabel: m.label,
+    qty: m.sales_quantity || 0,
+    x: trends.length === 1 ? padLeft + plotW / 2 : Math.round(padLeft + 18 + (i / count) * (plotW - 36)),
+    y: Math.round(padBottom - ((m.sales_quantity || 0) / scaleMax) * plotH),
   }));
 
-  const actualCoords = coords.filter((c) => !c.isForecast);
-  const forecastPoint = coords.find((c) => c.isForecast);
-  const lastActual = actualCoords[actualCoords.length - 1];
-  const actualPolyline = actualCoords.map((c) => `${c.x},${c.y}`).join(' ');
-  const actualArea =
-    actualCoords.length >= 2
-      ? `${actualPolyline} ${lastActual.x},${padBottom} ${actualCoords[0].x},${padBottom}`
+  const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
+  const area =
+    coords.length >= 2
+      ? `${polyline} ${coords[coords.length - 1].x},${padBottom} ${coords[0].x},${padBottom}`
       : '';
-
   const hitW = coords.length > 1 ? Math.max(36, Math.floor(plotW / coords.length)) : 100;
 
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
-      <header className="flex flex-wrap items-start justify-between gap-2">
+    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-0.5 min-w-0">
           <h2 className="font-display text-section-title text-ink truncate">Actual vs Forecast Demand</h2>
           <p className="font-body text-body-sm text-ink-muted">
-            {hasForecast
-              ? `Monthly units · Next period: ${Math.round(predictedQty as number).toLocaleString('en-IN')} units (${forecastedSkuCount.toLocaleString('en-IN')} SKUs)`
-              : 'Monthly unit sales demand from processed uploads'}
+            All {totalProductsCount.toLocaleString('en-IN')} products · monthly units sold
           </p>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
-            <span className="w-3 h-0.5 bg-accent inline-block" />
-            <span>Actual</span>
-          </span>
-          {hasForecast && (
-            <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-              <span className="w-3 h-0.5 border-t-2 border-dashed border-ink inline-block" />
-              <span>Forecast</span>
+        {hasForecast && (
+          <div className="px-3 py-1.5 rounded-md border border-line bg-surface-muted flex flex-col items-end shrink-0">
+            <span className="font-label text-[11px] text-ink-muted whitespace-nowrap">
+              Next Forecast ({forecastDate})
             </span>
-          )}
-        </div>
+            <span className="font-mono text-label-md font-semibold text-ink tabular-nums whitespace-nowrap">
+              {Math.round(predictedQty as number).toLocaleString('en-IN')} units
+            </span>
+            <span className="font-body text-[11px] text-ink-subtle whitespace-nowrap">
+              {forecastedSkuCount.toLocaleString('en-IN')} forecasted SKUs only
+            </span>
+          </div>
+        )}
       </header>
 
       {coords.length === 0 ? (
-        <div className="flex-1 min-h-[210px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
           <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
             show_chart
           </span>
@@ -469,12 +475,12 @@ const ActualVsForecastChart: React.FC<ActualVsForecastChartProps> = ({
           </p>
         </div>
       ) : (
-        <div className="w-full overflow-x-auto">
+        <div className="flex-1 w-full overflow-x-auto flex items-center">
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[400px] h-[236px] overflow-visible"
+            className="w-full min-w-[400px] h-[272px] overflow-visible"
             role="img"
-            aria-label="Actual unit demand versus next-period forecast"
+            aria-label="Actual monthly unit demand for all products"
           >
             {[1, 0.66, 0.33, 0].map((ratio) => {
               const y = Math.round(padBottom - ratio * plotH);
@@ -503,25 +509,14 @@ const ActualVsForecastChart: React.FC<ActualVsForecastChartProps> = ({
               );
             })}
 
-            {actualArea && <polygon points={actualArea} fill="#F0FDFA" fillOpacity="0.9" />}
-            {actualCoords.length >= 2 && (
+            {area && <polygon points={area} fill="#F0FDFA" fillOpacity="0.9" />}
+            {coords.length >= 2 && (
               <polyline
-                points={actualPolyline}
+                points={polyline}
                 fill="none"
                 stroke={SALES_COLOR}
                 strokeWidth="2.25"
                 strokeLinejoin="round"
-              />
-            )}
-            {lastActual && forecastPoint && (
-              <line
-                x1={lastActual.x}
-                y1={lastActual.y}
-                x2={forecastPoint.x}
-                y2={forecastPoint.y}
-                stroke="#141417"
-                strokeWidth="2"
-                strokeDasharray="5 4"
               />
             )}
 
@@ -543,31 +538,18 @@ const ActualVsForecastChart: React.FC<ActualVsForecastChartProps> = ({
                   <circle
                     cx={pt.x}
                     cy={pt.y}
-                    r={pt.isForecast || isHovered ? 4.5 : 3.25}
-                    fill={pt.isForecast ? '#141417' : '#FFFFFF'}
-                    stroke={pt.isForecast ? '#141417' : SALES_COLOR}
+                    r={isHovered ? 4.75 : 3.5}
+                    fill="#FFFFFF"
+                    stroke={SALES_COLOR}
                     strokeWidth="2"
                   />
-                  {pt.isForecast && (
-                    <text
-                      x={pt.x}
-                      y={Math.max(14, pt.y - 11)}
-                      textAnchor="middle"
-                      fill="#141417"
-                      fontSize="11"
-                      fontWeight="600"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {formatCompactUnits(pt.qty)}
-                    </text>
-                  )}
                   <text
                     x={pt.x}
-                    y={padBottom + 20}
+                    y={padBottom + 22}
                     textAnchor="middle"
-                    fill={pt.isForecast || isHovered ? '#141417' : '#71717A'}
+                    fill={isHovered ? '#141417' : '#71717A'}
                     fontSize="11"
-                    fontWeight={pt.isForecast || isHovered ? '600' : '400'}
+                    fontWeight={isHovered ? '600' : '400'}
                     fontFamily="Public Sans, sans-serif"
                   >
                     {pt.label}
@@ -576,21 +558,21 @@ const ActualVsForecastChart: React.FC<ActualVsForecastChartProps> = ({
                     x={pt.x - hitW / 2}
                     y={padTop - 8}
                     width={hitW}
-                    height={padBottom - padTop + 28}
+                    height={padBottom - padTop + 30}
                     fill="transparent"
                     className="cursor-pointer"
                     onMouseEnter={(e) => {
                       setHoveredIdx(idx);
                       setTooltip({
                         title: pt.fullLabel,
-                        subtitle: pt.isForecast ? 'Next-period forecast' : 'Actual units',
+                        subtitle: 'All products (actual)',
                         x: e.clientX,
                         y: e.clientY,
                         rows: [
                           {
-                            label: pt.isForecast ? 'Forecast' : 'Units sold',
+                            label: 'Units sold',
                             value: formatQuantity(Math.round(pt.qty), 'units'),
-                            dotColor: pt.isForecast ? '#141417' : SALES_COLOR,
+                            dotColor: SALES_COLOR,
                             highlight: true,
                           },
                         ],
@@ -610,6 +592,10 @@ const ActualVsForecastChart: React.FC<ActualVsForecastChartProps> = ({
           </svg>
         </div>
       )}
+
+      <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
+        {caption}
+      </p>
     </section>
   );
 };
@@ -619,6 +605,7 @@ interface GroupedSalesPurchaseChartProps {
   subtitle: string;
   trends: MonthlyTrendPoint[];
   mode: 'value' | 'units';
+  caption: string;
   setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
 }
 
@@ -627,16 +614,17 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
   subtitle,
   trends,
   mode,
+  caption,
   setTooltip,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const svgW = 600;
-  const svgH = 236;
+  const svgH = 264;
   const padLeft = 56;
   const padRight = 18;
   const padTop = 20;
-  const padBottom = 192;
+  const padBottom = 220;
   const plotW = svgW - padLeft - padRight;
   const plotH = padBottom - padTop;
 
@@ -646,7 +634,7 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
   const maxVal = Math.max(1, ...trends.map((m) => Math.max(getSales(m), getPurch(m))));
   const scaleMax = maxVal * 1.15;
   const slotW = trends.length > 0 ? plotW / trends.length : plotW;
-  const barW = Math.max(6, Math.min(24, Math.floor((slotW - 12) / 2)));
+  const barW = Math.max(7, Math.min(26, Math.floor((slotW - 14) / 2)));
   const gap = 3;
 
   const groups = trends.map((m, i) => {
@@ -670,7 +658,7 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
   });
 
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5 min-w-0">
           <h2 className="font-display text-section-title text-ink truncate">{title}</h2>
@@ -689,7 +677,7 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
       </header>
 
       {groups.length === 0 ? (
-        <div className="flex-1 min-h-[210px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
           <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
             bar_chart
           </span>
@@ -699,10 +687,10 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
           </p>
         </div>
       ) : (
-        <div className="w-full overflow-x-auto">
+        <div className="flex-1 w-full overflow-x-auto flex items-center">
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[400px] h-[236px] overflow-visible"
+            className="w-full min-w-[400px] h-[272px] overflow-visible"
             role="img"
             aria-label={title}
           >
@@ -774,7 +762,7 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
                   )}
                   <text
                     x={g.centerX}
-                    y={padBottom + 20}
+                    y={padBottom + 22}
                     textAnchor="middle"
                     fill={isHovered ? '#141417' : '#71717A'}
                     fontSize="11"
@@ -787,7 +775,7 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
                     x={padLeft + slotW * idx}
                     y={padTop - 4}
                     width={slotW}
-                    height={padBottom - padTop + 28}
+                    height={padBottom - padTop + 30}
                     fill="transparent"
                     className="cursor-pointer"
                     onMouseEnter={(e) => {
@@ -831,6 +819,12 @@ const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
           </svg>
         </div>
       )}
+
+      {groups.length > 0 && (
+        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
+          {caption}
+        </p>
+      )}
     </section>
   );
 };
@@ -839,6 +833,7 @@ interface SingleSalesBarChartProps {
   trends: MonthlyTrendPoint[];
   mode: MetricMode;
   onModeChange: (m: MetricMode) => void;
+  caption: string;
   setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
 }
 
@@ -846,16 +841,17 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
   trends,
   mode,
   onModeChange,
+  caption,
   setTooltip,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const svgW = 600;
-  const svgH = 236;
+  const svgH = 264;
   const padLeft = 56;
   const padRight = 18;
   const padTop = 20;
-  const padBottom = 192;
+  const padBottom = 220;
   const plotW = svgW - padLeft - padRight;
   const plotH = padBottom - padTop;
 
@@ -863,10 +859,10 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
   const maxVal = Math.max(1, ...trends.map(getVal));
   const scaleMax = maxVal * 1.15;
   const slotW = trends.length > 0 ? plotW / trends.length : plotW;
-  const barW = Math.max(12, Math.min(44, Math.floor(slotW - 18)));
+  const barW = Math.max(12, Math.min(46, Math.floor(slotW - 18)));
 
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5 min-w-0">
           <h2 className="font-display text-section-title text-ink truncate">Monthly Sales</h2>
@@ -897,7 +893,7 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
       </header>
 
       {trends.length === 0 ? (
-        <div className="flex-1 min-h-[210px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
           <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
             bar_chart
           </span>
@@ -907,10 +903,10 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
           </p>
         </div>
       ) : (
-        <div className="w-full overflow-x-auto">
+        <div className="flex-1 w-full overflow-x-auto flex items-center">
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[400px] h-[236px] overflow-visible"
+            className="w-full min-w-[400px] h-[272px] overflow-visible"
             role="img"
             aria-label="Monthly sales bar chart"
           >
@@ -965,7 +961,7 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
                   )}
                   <text
                     x={centerX}
-                    y={padBottom + 20}
+                    y={padBottom + 22}
                     textAnchor="middle"
                     fill={isHovered ? '#141417' : '#71717A'}
                     fontSize="11"
@@ -978,7 +974,7 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
                     x={padLeft + slotW * idx}
                     y={padTop - 4}
                     width={slotW}
-                    height={padBottom - padTop + 28}
+                    height={padBottom - padTop + 30}
                     fill="transparent"
                     className="cursor-pointer"
                     onMouseEnter={(e) => {
@@ -1017,6 +1013,12 @@ const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
             })}
           </svg>
         </div>
+      )}
+
+      {trends.length > 0 && (
+        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
+          {caption}
+        </p>
       )}
     </section>
   );
@@ -1198,7 +1200,6 @@ export const InsightsPage: React.FC = () => {
   const allTrends = useMemo(() => analytics?.monthly_trends || [], [analytics]);
   const categories = useMemo(() => analytics?.categories || [], [analytics]);
 
-  // Period options match strictly available monthly data
   const periodOptions = useMemo<EditorialSelectOption[]>(() => {
     const total = allTrends.length;
     const opts: EditorialSelectOption[] = [];
@@ -1216,7 +1217,6 @@ export const InsightsPage: React.FC = () => {
     }
   }, [period, periodOptions]);
 
-  // Detect whether all products are uncategorized
   const hasRealCategories = useMemo(() => {
     const names = new Set(
       [...categories.map((c) => c.category), ...productsList.map((p) => p.category)]
@@ -1249,7 +1249,7 @@ export const InsightsPage: React.FC = () => {
   // --- Signed-out state ---
   if (!isAuthenticated || !getStoredTokens()) {
     return (
-      <section className="flex flex-col gap-6">
+      <section className="flex flex-col gap-8">
         <header className="flex items-center justify-between border-b border-line pb-4">
           <h1 className="font-display text-page-title text-ink whitespace-nowrap">
             Insights &amp; Demand Forecasting
@@ -1278,7 +1278,7 @@ export const InsightsPage: React.FC = () => {
   // --- Initial loading skeleton ---
   if (loading && !analytics) {
     return (
-      <section aria-busy="true" aria-label="Loading insights" className="flex flex-col gap-6">
+      <section aria-busy="true" aria-label="Loading insights" className="flex flex-col gap-8">
         <div className="flex items-center justify-between border-b border-line pb-4">
           <div className="h-7 w-72 rounded bg-rail animate-pulse" />
           <div className="flex gap-2">
@@ -1287,9 +1287,9 @@ export const InsightsPage: React.FC = () => {
           </div>
         </div>
         <div className="h-10 w-80 rounded-md bg-rail animate-pulse" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-72 rounded-lg border border-line bg-surface-muted animate-pulse" />
+            <div key={i} className="h-80 rounded-lg border border-line bg-surface-muted animate-pulse" />
           ))}
         </div>
       </section>
@@ -1299,7 +1299,7 @@ export const InsightsPage: React.FC = () => {
   // --- Empty state when no analysis exists ---
   if (!analytics?.has_analysis || !analytics.summary) {
     return (
-      <section className="flex flex-col gap-6">
+      <section className="flex flex-col gap-8">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
           <h1 className="font-display text-page-title text-ink whitespace-nowrap">
             Insights &amp; Demand Forecasting
@@ -1354,7 +1354,7 @@ export const InsightsPage: React.FC = () => {
     );
   }
 
-  // --- Computed real data for selected filters ---
+  // --- Computed real data ---
   const summary = analytics.summary;
   const fcOverview = analytics.forecasting_overview;
   const risk = riskSummary?.has_risk_analysis ? riskSummary.summary ?? null : null;
@@ -1371,6 +1371,7 @@ export const InsightsPage: React.FC = () => {
             ? allTrends.slice(-24)
             : allTrends;
 
+  const periodCount = periodTrends.length;
   const periodSalesTotal = periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0);
   const periodPurchaseTotal = periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0);
   const periodSalesUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
@@ -1398,7 +1399,7 @@ export const InsightsPage: React.FC = () => {
       ? filteredForecasts.filter((f) => f.status === 'FORECASTED').length
       : fcOverview?.products_forecasted ?? 0;
 
-  // Product movement segments (same approved Home colors)
+  // Product movement segments
   const movementSegments: DonutSegment[] =
     hasRealCategories && categoryFilter !== 'All Categories'
       ? [
@@ -1434,103 +1435,190 @@ export const InsightsPage: React.FC = () => {
           { key: 'none', label: 'No sales', count: summary.movement_breakdown.NON_MOVING, color: NEUTRAL_GREY },
         ];
 
-  // Stockout risk donut segments (mutually exclusive primary partition)
+  const movementTotal = movementSegments.reduce((s, seg) => s + seg.count, 0);
+  const fastMedCount = (movementSegments[0]?.count ?? 0) + (movementSegments[1]?.count ?? 0);
+  const noSalesCount = movementSegments[3]?.count ?? 0;
+  const movementCaption =
+    movementTotal > 0
+      ? `Shows how products are split by sales velocity. ${fastMedCount.toLocaleString('en-IN')} (${((fastMedCount / movementTotal) * 100).toFixed(1)}%) are Fast or Medium moving, while ${noSalesCount.toLocaleString('en-IN')} (${((noSalesCount / movementTotal) * 100).toFixed(1)}%) recorded no sales.`
+      : '';
+
+  // Stockout risk donut segments (includes "Stock needs checking" for negative stock so sum equals total_products_analysed)
   const riskSegments: DonutSegment[] = risk
     ? (() => {
         const part = risk.primary_risk_partition;
+        const negCheck = part?.negative_stock_critical_products ?? risk.negative_stock_products ?? 0;
+        const critOnly = part?.critical_stockout_products ?? risk.critical_cover_or_zero_products ?? 0;
+        const highCount = part?.high_risk_products ?? risk.high_risk_products ?? 0;
+        const medCount = part?.medium_risk_products ?? risk.medium_risk_products ?? 0;
+        const lowCount = part?.low_risk_products ?? risk.low_risk_products ?? 0;
         const other =
           (part?.insufficient_data_products ?? risk.insufficient_data_products ?? 0) +
           (part?.zero_demand_products ?? risk.zero_demand_products ?? 0) +
           (part?.missing_stock_products ?? risk.missing_stock_products ?? 0);
-        const list: DonutSegment[] = [
-          {
-            key: 'critical',
-            label: 'Critical',
-            count: part?.critical_stockout_products ?? risk.critical_stockout_products ?? 0,
-            color: DANGER_RED,
-          },
-          {
-            key: 'high',
-            label: 'High',
-            count: part?.high_risk_products ?? risk.high_risk_products ?? 0,
-            color: WARN_AMBER,
-          },
-          {
-            key: 'medium',
-            label: 'Medium',
-            count: part?.medium_risk_products ?? risk.medium_risk_products ?? 0,
-            color: MEDIUM_TEAL,
-          },
-          {
-            key: 'low',
-            label: 'Low',
-            count: part?.low_risk_products ?? risk.low_risk_products ?? 0,
-            color: SALES_COLOR,
-          },
-        ];
+
+        const list: DonutSegment[] = [];
+        if (negCheck > 0) {
+          list.push({
+            key: 'needs_checking',
+            label: 'Stock needs checking',
+            count: negCheck,
+            color: INK_CHECK,
+          });
+        }
+        list.push(
+          { key: 'critical', label: 'Critical', count: critOnly, color: DANGER_RED },
+          { key: 'high', label: 'High', count: highCount, color: HIGH_AMBER },
+          { key: 'medium', label: 'Medium', count: medCount, color: SLATE_MED },
+          { key: 'low', label: 'Low', count: lowCount, color: OK_GREEN },
+        );
         if (other > 0) {
-          list.push({ key: 'other', label: 'Insufficient / Zero', count: other, color: NEUTRAL_GREY });
+          list.push({ key: 'other', label: 'Insufficient / Zero', count: other, color: LIGHT_GREY });
         }
         return list;
       })()
     : [];
 
-  // Top 10 Forecast Demand horizontal bar items
-  const top10ForecastItems: HorizontalBarItem[] = [...filteredForecasts]
-    .filter((f) => f.status === 'FORECASTED' && f.predicted_quantity > 0)
-    .sort((a, b) => b.predicted_quantity - a.predicted_quantity)
-    .slice(0, 10)
-    .map((f) => ({
-      key: String(f.product_id),
-      label: f.product_name,
-      value: f.predicted_quantity,
-      displayValue: formatQuantity(Math.round(f.predicted_quantity), 'units'),
-      subValue:
-        f.current_stock !== null && f.current_stock !== undefined
-          ? `Stock: ${f.current_stock.toLocaleString('en-IN')}`
-          : undefined,
-    }));
+  const riskTotal = riskSegments.reduce((s, seg) => s + seg.count, 0);
+  const riskNegCount = risk?.primary_risk_partition?.negative_stock_critical_products ?? risk?.negative_stock_products ?? 0;
+  const riskCritOnly = risk?.primary_risk_partition?.critical_stockout_products ?? risk?.critical_cover_or_zero_products ?? 0;
+  const riskHighCount = risk?.primary_risk_partition?.high_risk_products ?? risk?.high_risk_products ?? 0;
+  const riskCaption =
+    risk && riskTotal > 0
+      ? `Covers all ${riskTotal.toLocaleString('en-IN')} evaluated products by primary risk status. ${(riskCritOnly + riskHighCount).toLocaleString('en-IN')} (${(((riskCritOnly + riskHighCount) / riskTotal) * 100).toFixed(1)}%) are Critical or High stockout risk${riskNegCount > 0 ? `, and ${riskNegCount.toLocaleString('en-IN')} need stock checking (negative stock).` : '.'}`
+      : '';
 
-  // Top 10 Products (Sales tab)
-  const top10SalesItems: HorizontalBarItem[] = [...filteredProducts]
+  // Actual vs Forecast caption (computed strictly from API data)
+  const avgMonthlyUnits = periodCount > 0 ? periodSalesUnits / periodCount : 0;
+  const peakUnitsMonth =
+    periodCount > 0
+      ? periodTrends.reduce((best, m) => (m.sales_quantity > best.sales_quantity ? m : best), periodTrends[0])
+      : null;
+  const actualForecastCaption =
+    periodCount === 0
+      ? 'No monthly unit sales records are available yet for the selected filters.'
+      : `Actual monthly units sold across all ${summary.unique_products.toLocaleString('en-IN')} products averaged ${Math.round(avgMonthlyUnits).toLocaleString('en-IN')} units/month${peakUnitsMonth ? ` (peaking in ${peakUnitsMonth.label} at ${Math.round(peakUnitsMonth.sales_quantity).toLocaleString('en-IN')} units)` : ''}.${forecastedTotalQty !== null && fcOverview?.forecast_date ? ` The ${fcOverview.forecast_date} forecast (${Math.round(forecastedTotalQty).toLocaleString('en-IN')} units) covers only ${forecastedSkuCount.toLocaleString('en-IN')} forecasted SKUs, so it is shown separately rather than joined to the line.` : ''}`;
+
+  // Sales vs Purchases (value) caption
+  const valueDiff = periodSalesTotal - periodPurchaseTotal;
+  const salesPurchValueCaption =
+    periodCount > 0
+      ? `Compares monthly sales revenue against purchase spend over ${periodCount} month${periodCount === 1 ? '' : 's'}. Sales (${formatWholeINR(periodSalesTotal)}) were ${formatWholeINR(Math.abs(valueDiff))} ${valueDiff >= 0 ? 'above' : 'below'} purchases (${formatWholeINR(periodPurchaseTotal)}).`
+      : '';
+
+  // Purchased vs Sold units caption
+  const unitDiff = periodPurchaseUnits - periodSalesUnits;
+  const purchSoldUnitsCaption =
+    periodCount > 0
+      ? `Compares units received against units sold over ${periodCount} month${periodCount === 1 ? '' : 's'}. ${Math.round(periodPurchaseUnits).toLocaleString('en-IN')} units were purchased vs ${Math.round(periodSalesUnits).toLocaleString('en-IN')} sold (net ${unitDiff >= 0 ? '+' : ''}${Math.round(unitDiff).toLocaleString('en-IN')} units).`
+      : '';
+
+  // Monthly Sales single bar caption
+  const peakSalesMetricMonth =
+    periodCount > 0
+      ? periodTrends.reduce(
+          (best, m) =>
+            (salesMode === 'value' ? m.sales_value : m.sales_quantity) >
+            (salesMode === 'value' ? best.sales_value : best.sales_quantity)
+              ? m
+              : best,
+          periodTrends[0],
+        )
+      : null;
+  const monthlySalesCaption =
+    periodCount > 0 && peakSalesMetricMonth
+      ? salesMode === 'value'
+        ? `Tracks monthly sales revenue across ${periodCount} month${periodCount === 1 ? '' : 's'}. Peak month was ${peakSalesMetricMonth.label} at ${formatWholeINR(peakSalesMetricMonth.sales_value)}, with an average of ${formatWholeINR(periodSalesTotal / periodCount)}/month.`
+        : `Tracks monthly units sold across ${periodCount} month${periodCount === 1 ? '' : 's'}. Peak month was ${peakSalesMetricMonth.label} at ${Math.round(peakSalesMetricMonth.sales_quantity).toLocaleString('en-IN')} units, averaging ${Math.round(periodSalesUnits / periodCount).toLocaleString('en-IN')} units/month.`
+      : '';
+
+  // Top 10 Forecast Demand horizontal bar items + caption
+  const sortedForecastPositive = [...filteredForecasts]
+    .filter((f) => f.status === 'FORECASTED' && f.predicted_quantity > 0)
+    .sort((a, b) => b.predicted_quantity - a.predicted_quantity);
+  const top10ForecastRaw = sortedForecastPositive.slice(0, 10);
+  const top10ForecastSum = top10ForecastRaw.reduce((s, f) => s + f.predicted_quantity, 0);
+  const allForecastSum = sortedForecastPositive.reduce((s, f) => s + f.predicted_quantity, 0);
+  const top10ForecastItems: HorizontalBarItem[] = top10ForecastRaw.map((f) => ({
+    key: String(f.product_id),
+    label: f.product_name,
+    value: f.predicted_quantity,
+    displayValue: formatQuantity(Math.round(f.predicted_quantity), 'units'),
+    subValue:
+      f.current_stock !== null && f.current_stock !== undefined
+        ? `Stock: ${f.current_stock.toLocaleString('en-IN')}`
+        : undefined,
+  }));
+  const top10ForecastCaption =
+    top10ForecastRaw.length > 0 && allForecastSum > 0
+      ? `Highlights the ${top10ForecastRaw.length} highest-demand forecasted products. Together they represent ${Math.round(top10ForecastSum).toLocaleString('en-IN')} units (${((top10ForecastSum / allForecastSum) * 100).toFixed(1)}% of total forecasted demand).`
+      : '';
+
+  // Top 10 Products (Sales tab) + caption
+  const sortedSalesProducts = [...filteredProducts]
     .filter((p) => (salesMode === 'value' ? p.sales_value > 0 : p.sales_quantity > 0))
     .sort((a, b) =>
       salesMode === 'value' ? b.sales_value - a.sales_value : b.sales_quantity - a.sales_quantity,
-    )
-    .slice(0, 10)
-    .map((p) => ({
-      key: String(p.product_id),
-      label: p.product_name,
-      value: salesMode === 'value' ? p.sales_value : p.sales_quantity,
-      displayValue:
-        salesMode === 'value'
-          ? formatWholeINR(p.sales_value, '—')
-          : formatQuantity(p.sales_quantity, p.unit || 'units'),
-      subValue:
-        salesMode === 'value'
-          ? `${formatQuantity(p.sales_quantity, p.unit || 'units')} sold`
-          : formatWholeINR(p.sales_value, '—'),
-    }));
+    );
+  const top10SalesRaw = sortedSalesProducts.slice(0, 10);
+  const top10SalesSum = top10SalesRaw.reduce(
+    (s, p) => s + (salesMode === 'value' ? p.sales_value : p.sales_quantity),
+    0,
+  );
+  const totalFilteredSales =
+    hasRealCategories && categoryFilter !== 'All Categories'
+      ? sortedSalesProducts.reduce((s, p) => s + (salesMode === 'value' ? p.sales_value : p.sales_quantity), 0)
+      : salesMode === 'value'
+        ? summary.total_sales_value
+        : summary.total_sales_quantity;
 
-  // Category Share (only when real categories exist, toggled in Sales tab card 2)
-  const categoryShareItems: HorizontalBarItem[] = hasRealCategories
+  const top10SalesItems: HorizontalBarItem[] = top10SalesRaw.map((p) => ({
+    key: String(p.product_id),
+    label: p.product_name,
+    value: salesMode === 'value' ? p.sales_value : p.sales_quantity,
+    displayValue:
+      salesMode === 'value'
+        ? formatWholeINR(p.sales_value, '—')
+        : formatQuantity(p.sales_quantity, p.unit || 'units'),
+    subValue:
+      salesMode === 'value'
+        ? `${formatQuantity(p.sales_quantity, p.unit || 'units')} sold`
+        : formatWholeINR(p.sales_value, '—'),
+  }));
+  const top10SalesCaption =
+    top10SalesRaw.length > 0 && totalFilteredSales > 0
+      ? salesMode === 'value'
+        ? `Shows the top ${top10SalesRaw.length} products by historical sales revenue. Together they account for ${formatWholeINR(top10SalesSum)} (${((top10SalesSum / totalFilteredSales) * 100).toFixed(1)}% of total sales).`
+        : `Shows the top ${top10SalesRaw.length} products by units sold. Together they account for ${Math.round(top10SalesSum).toLocaleString('en-IN')} units (${((top10SalesSum / totalFilteredSales) * 100).toFixed(1)}% of total units sold).`
+      : '';
+
+  // Category Share (only when real categories exist)
+  const sortedCategories = hasRealCategories
     ? [...categories]
         .filter((c) => (salesMode === 'value' ? c.sales_value > 0 : c.units_sold > 0))
         .sort((a, b) => (salesMode === 'value' ? b.sales_value - a.sales_value : b.units_sold - a.units_sold))
-        .slice(0, 10)
-        .map((c) => ({
-          key: c.category,
-          label: c.category,
-          value: salesMode === 'value' ? c.sales_value : c.units_sold,
-          displayValue:
-            salesMode === 'value'
-              ? formatWholeINR(c.sales_value, '—')
-              : formatQuantity(c.units_sold, 'units'),
-          subValue: `${c.product_count.toLocaleString('en-IN')} products`,
-        }))
     : [];
+  const categoryTotal = sortedCategories.reduce(
+    (s, c) => s + (salesMode === 'value' ? c.sales_value : c.units_sold),
+    0,
+  );
+  const categoryShareItems: HorizontalBarItem[] = sortedCategories.slice(0, 10).map((c) => ({
+    key: c.category,
+    label: c.category,
+    value: salesMode === 'value' ? c.sales_value : c.units_sold,
+    displayValue:
+      salesMode === 'value'
+        ? formatWholeINR(c.sales_value, '—')
+        : formatQuantity(c.units_sold, 'units'),
+    subValue: `${c.product_count.toLocaleString('en-IN')} products`,
+  }));
+  const leadCategory = sortedCategories[0];
+  const categoryCaption =
+    leadCategory && categoryTotal > 0
+      ? `Compares sales contribution across categories. ${leadCategory.category} leads at ${salesMode === 'value' ? formatWholeINR(leadCategory.sales_value) : formatQuantity(leadCategory.units_sold, 'units')} (${(((salesMode === 'value' ? leadCategory.sales_value : leadCategory.units_sold) / categoryTotal) * 100).toFixed(1)}%).`
+      : '';
 
-  // Stock tab: Excess vs Other stock value (strictly non-overlapping)
+  // Stock tab: Excess vs Other stock value
   const excessValue = risk?.overlapping_diagnostics.total_excess_value ?? null;
   const totalStockValue = summary.total_stock_value;
   const hasExcessBreakdown =
@@ -1539,6 +1627,9 @@ export const InsightsPage: React.FC = () => {
   const otherStockValue = hasExcessBreakdown ? Math.max(0, totalStockValue - clampedExcess) : 0;
   const excessPct = hasExcessBreakdown ? (clampedExcess / totalStockValue) * 100 : 0;
   const otherPct = hasExcessBreakdown ? Math.max(0, 100 - excessPct) : 0;
+  const excessCaption = hasExcessBreakdown
+    ? `Compares estimated excess stock capital against the remaining snapshot value. ${(risk?.excess_stock_products ?? 0).toLocaleString('en-IN')} products hold ${formatWholeINR(clampedExcess)} (${excessPct.toFixed(1)}%) in excess stock.`
+    : '';
 
   // Technical details filtered forecast table
   const modelNames = Array.from(new Set(forecastsList.map((f) => f.model_name).filter(Boolean))).sort();
@@ -1579,129 +1670,130 @@ export const InsightsPage: React.FC = () => {
   ];
 
   return (
-    <div className="flex flex-col gap-5 min-w-0">
-      {/* 1. Title on one line + actions */}
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
-        <h1 className="font-display text-page-title text-ink whitespace-nowrap">
-          Insights &amp; Demand Forecasting
-        </h1>
-        <div className="flex items-center gap-2.5 shrink-0">
-          {updatedLabel && (
-            <span className="font-body text-body-sm text-ink-subtle hidden md:inline whitespace-nowrap">
-              Updated {updatedLabel}
-            </span>
-          )}
-          <button
-            type="button"
-            disabled={runningAnalysis}
-            onClick={() => void handleRunAnalytics()}
-            className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              refresh
-            </span>
-            <span>{runningAnalysis ? 'Recalculating…' : 'Recalculate'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportModalOpen(true)}
-            className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-md transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              upload_file
-            </span>
-            <span>Import Data</span>
-          </button>
-        </div>
-      </header>
+    <div className="flex flex-col gap-8 min-w-0">
+      {/* Header + Filter Row + Tabs grouped cleanly */}
+      <div className="flex flex-col gap-4">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+          <h1 className="font-display text-page-title text-ink whitespace-nowrap">
+            Insights &amp; Demand Forecasting
+          </h1>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {updatedLabel && (
+              <span className="font-body text-body-sm text-ink-subtle hidden md:inline whitespace-nowrap">
+                Updated {updatedLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={runningAnalysis}
+              onClick={() => void handleRunAnalytics()}
+              className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                refresh
+              </span>
+              <span>{runningAnalysis ? 'Recalculating…' : 'Recalculate'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-md transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                upload_file
+              </span>
+              <span>Import Data</span>
+            </button>
+          </div>
+        </header>
 
-      {/* Filters in one row below header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <EditorialSelect
-            ariaLabel="Time period"
-            icon="calendar_today"
-            size="sm"
-            value={period}
-            onChange={(v) => setPeriod(v as PeriodKey)}
-            options={periodOptions}
-            className="min-w-[148px]"
-          />
-          {hasRealCategories && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <EditorialSelect
-              ariaLabel="Category filter"
-              icon="category"
+              ariaLabel="Time period"
+              icon="calendar_today"
               size="sm"
-              value={categoryFilter}
-              onChange={setCategoryFilter}
-              options={categoryOptions}
-              className="min-w-[164px]"
+              value={period}
+              onChange={(v) => setPeriod(v as PeriodKey)}
+              options={periodOptions}
+              className="min-w-[148px]"
             />
-          )}
+            {hasRealCategories && (
+              <EditorialSelect
+                ariaLabel="Category filter"
+                icon="category"
+                size="sm"
+                value={categoryFilter}
+                onChange={setCategoryFilter}
+                options={categoryOptions}
+                className="min-w-[164px]"
+              />
+            )}
+          </div>
+          <span className="font-body text-body-sm text-ink-muted tabular-nums whitespace-nowrap">
+            Sales {formatCompactINR(periodSalesTotal, '—')} · Purchases {formatCompactINR(periodPurchaseTotal, '—')} · Stock{' '}
+            {formatCompactINR(summary.total_stock_value, '—')}
+          </span>
         </div>
-        <span className="font-body text-body-sm text-ink-muted tabular-nums whitespace-nowrap">
-          Sales {formatCompactINR(periodSalesTotal, '—')} · Purchases {formatCompactINR(periodPurchaseTotal, '—')} · Stock{' '}
-          {formatCompactINR(summary.total_stock_value, '—')}
-        </span>
+
+        {errorMsg && (
+          <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex items-center justify-between gap-3 font-body text-body-sm text-danger">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => void loadAnalytics()}
+              className="font-label text-label-sm underline whitespace-nowrap cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        <nav
+          role="tablist"
+          aria-label="Insights views"
+          className="flex items-center gap-1 border-b border-line overflow-x-auto"
+        >
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3.5 py-2.5 border-b-2 font-label text-label-md whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
+                  active
+                    ? 'border-ink text-ink font-semibold'
+                    : 'border-transparent text-ink-muted hover:text-ink hover:border-line-strong'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
-      {errorMsg && (
-        <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex items-center justify-between gap-3 font-body text-body-sm text-danger">
-          <span>{errorMsg}</span>
-          <button
-            type="button"
-            onClick={() => void loadAnalytics()}
-            className="font-label text-label-sm underline whitespace-nowrap cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* 2. Tabs Bar */}
-      <nav
-        role="tablist"
-        aria-label="Insights views"
-        className="flex items-center gap-1 border-b border-line overflow-x-auto"
-      >
-        {tabs.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3.5 py-2.5 border-b-2 font-label text-label-md whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
-                active
-                  ? 'border-ink text-ink font-semibold'
-                  : 'border-transparent text-ink-muted hover:text-ink hover:border-line-strong'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* 3. Selected Tab Content */}
-
-      {/* TAB: OVERVIEW (4 equal charts in a 2x2 grid) */}
+      {/* TAB: OVERVIEW (4 equal charts in a 2x2 grid, 32px gaps) */}
       {activeTab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-          <ActualVsForecastChart
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
+          <ActualAndForecastCard
             trends={periodTrends}
+            totalProductsCount={summary.unique_products}
             forecastDate={fcOverview?.forecast_date}
             predictedQty={forecastedTotalQty}
             forecastedSkuCount={forecastedSkuCount}
+            caption={actualForecastCaption}
             setTooltip={setTooltip}
           />
           <GroupedSalesPurchaseChart
             title="Sales vs Purchases"
-            subtitle={`${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'} · ₹ value`}
+            subtitle={`${periodCount} month${periodCount === 1 ? '' : 's'} · ₹ value`}
             trends={periodTrends}
             mode="value"
+            caption={salesPurchValueCaption}
             setTooltip={setTooltip}
           />
           <DonutCard
@@ -1709,6 +1801,7 @@ export const InsightsPage: React.FC = () => {
             subtitle="Sales velocity"
             centerLabel="Total"
             segments={movementSegments}
+            caption={movementCaption}
             emptyIcon="donut_large"
             emptyTitle="No movement data yet"
             emptyBody="Movement breakdown appears once sales data is analyzed."
@@ -1717,8 +1810,9 @@ export const InsightsPage: React.FC = () => {
           <DonutCard
             title="Stockout Risk"
             subtitle={risk ? `${risk.total_products_analysed.toLocaleString('en-IN')} evaluated` : 'Not run'}
-            centerLabel="SKUs"
+            centerLabel="Products"
             segments={riskSegments}
+            caption={riskCaption}
             emptyIcon="health_and_safety"
             emptyTitle="Risk analysis not run yet"
             emptyBody="Run inventory risk analysis to classify products by stockout risk."
@@ -1739,13 +1833,15 @@ export const InsightsPage: React.FC = () => {
 
       {/* TAB: FORECAST (2 charts + collapsed Technical details) */}
       {activeTab === 'forecast' && (
-        <div className="flex flex-col gap-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-            <ActualVsForecastChart
+        <div className="flex flex-col gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
+            <ActualAndForecastCard
               trends={periodTrends}
+              totalProductsCount={summary.unique_products}
               forecastDate={fcOverview?.forecast_date}
               predictedQty={forecastedTotalQty}
               forecastedSkuCount={forecastedSkuCount}
+              caption={actualForecastCaption}
               setTooltip={setTooltip}
             />
             <HorizontalBarCard
@@ -1756,6 +1852,7 @@ export const InsightsPage: React.FC = () => {
                   : 'Highest predicted next-period unit demand'
               }
               items={top10ForecastItems}
+              caption={top10ForecastCaption}
               barColor={SALES_COLOR}
               emptyIcon="trending_up"
               emptyTitle="No demand forecasts available"
@@ -1764,13 +1861,12 @@ export const InsightsPage: React.FC = () => {
             />
           </div>
 
-          {/* Collapsed Technical Details (model names & MAE strictly inside here) */}
           <section className="bg-surface border border-line rounded-lg overflow-hidden">
             <button
               type="button"
               aria-expanded={showTechnicalDetails}
               onClick={() => setShowTechnicalDetails((prev) => !prev)}
-              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-muted transition-colors cursor-pointer"
+              className="w-full px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-surface-muted transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <span className="material-symbols-outlined text-[18px] text-ink-muted shrink-0" aria-hidden="true">
@@ -1794,8 +1890,7 @@ export const InsightsPage: React.FC = () => {
             </button>
 
             {showTechnicalDetails && (
-              <div className="border-t border-line p-5 flex flex-col gap-5">
-                {/* Model summary metrics */}
+              <div className="border-t border-line p-6 flex flex-col gap-6">
                 {fcOverview?.model_summary && fcOverview.model_summary.length > 0 && (
                   <div className="overflow-x-auto border border-line rounded-md">
                     <table className="w-full text-left border-collapse">
@@ -1825,7 +1920,6 @@ export const InsightsPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Forecast rows with model names & MAE */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="relative">
                     <span
@@ -1919,13 +2013,14 @@ export const InsightsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB: SALES (2 charts max: Monthly Sales + Top 10 Products, with Category Share toggle only when categorized) */}
+      {/* TAB: SALES (2 charts max) */}
       {activeTab === 'sales' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
           <SingleSalesBarChart
             trends={periodTrends}
             mode={salesMode}
             onModeChange={setSalesMode}
+            caption={monthlySalesCaption}
             setTooltip={setTooltip}
           />
           <HorizontalBarCard
@@ -1934,10 +2029,9 @@ export const InsightsPage: React.FC = () => {
                 ? 'Category Share'
                 : 'Top 10 Selling Products'
             }
-            subtitle={
-              salesMode === 'value' ? 'Ranked by sales value (₹)' : 'Ranked by units sold'
-            }
+            subtitle={salesMode === 'value' ? 'Ranked by sales value (₹)' : 'Ranked by units sold'}
             items={salesRightView === 'categories' && hasRealCategories ? categoryShareItems : top10SalesItems}
+            caption={salesRightView === 'categories' && hasRealCategories ? categoryCaption : top10SalesCaption}
             barColor={SALES_COLOR}
             headerRight={
               hasRealCategories ? (
@@ -1975,7 +2069,7 @@ export const InsightsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB: PURCHASE (Purchased vs Sold units grouped bars; Top Suppliers skipped honestly because API lacks historical supplier totals) */}
+      {/* TAB: PURCHASE */}
       {activeTab === 'purchase' && (
         <div className="flex flex-col gap-4">
           <GroupedSalesPurchaseChart
@@ -1983,6 +2077,7 @@ export const InsightsPage: React.FC = () => {
             subtitle={`${formatQuantity(periodPurchaseUnits, 'units')} purchased · ${formatQuantity(periodSalesUnits, 'units')} sold`}
             trends={periodTrends}
             mode="units"
+            caption={purchSoldUnitsCaption}
             setTooltip={setTooltip}
           />
           <p className="font-body text-[12.5px] text-ink-muted px-1">
@@ -1991,20 +2086,21 @@ export const InsightsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB: STOCK (2 charts: Movement donut + Excess vs Other Stock Value) */}
+      {/* TAB: STOCK */}
       {activeTab === 'stock' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
           <DonutCard
             title="Product Movement"
             subtitle="Sales velocity"
             centerLabel="Total"
             segments={movementSegments}
+            caption={movementCaption}
             emptyIcon="donut_large"
             emptyTitle="No movement data yet"
             emptyBody="Movement classification appears once products are analyzed."
             setTooltip={setTooltip}
           />
-          <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+          <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-section-title text-ink truncate">Excess vs Other Stock Value</h2>
               <span className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0">
@@ -2013,7 +2109,7 @@ export const InsightsPage: React.FC = () => {
             </div>
 
             {!hasExcessBreakdown ? (
-              <div className="flex-1 min-h-[196px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+              <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
                 <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
                   inventory_2
                 </span>
@@ -2037,8 +2133,8 @@ export const InsightsPage: React.FC = () => {
                 )}
               </div>
             ) : (
-              <div className="flex-1 flex flex-col justify-center gap-5">
-                <div className="w-full h-5 rounded-sm overflow-hidden flex bg-rail">
+              <div className="flex-1 flex flex-col justify-center gap-6 py-2">
+                <div className="w-full h-7 rounded-sm overflow-hidden flex bg-rail">
                   <div
                     className="h-full bg-warn transition-all"
                     style={{ width: `${excessPct}%` }}
@@ -2052,12 +2148,12 @@ export const InsightsPage: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1 border border-line rounded-md p-3.5 bg-surface-muted/60">
+                  <div className="flex flex-col gap-1 border border-line rounded-md p-4 bg-surface-muted/60">
                     <span className="inline-flex items-center gap-2 font-label text-label-sm text-ink-muted">
                       <span className="w-2.5 h-2.5 rounded-full bg-warn shrink-0" />
                       <span>Excess stock value</span>
                     </span>
-                    <span className="font-mono text-section-title font-semibold text-ink tabular-nums">
+                    <span className="font-mono text-kpi font-semibold text-ink tabular-nums">
                       {formatWholeINR(clampedExcess)}
                     </span>
                     <span className="font-body text-[12px] text-ink-muted tabular-nums">
@@ -2065,12 +2161,12 @@ export const InsightsPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-1 border border-line rounded-md p-3.5 bg-surface-muted/60">
+                  <div className="flex flex-col gap-1 border border-line rounded-md p-4 bg-surface-muted/60">
                     <span className="inline-flex items-center gap-2 font-label text-label-sm text-ink-muted">
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: SALES_COLOR }} />
                       <span>Other stock value</span>
                     </span>
-                    <span className="font-mono text-section-title font-semibold text-ink tabular-nums">
+                    <span className="font-mono text-kpi font-semibold text-ink tabular-nums">
                       {formatWholeINR(otherStockValue)}
                     </span>
                     <span className="font-body text-[12px] text-ink-muted tabular-nums">
@@ -2080,18 +2176,25 @@ export const InsightsPage: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {hasExcessBreakdown && (
+              <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
+                {excessCaption}
+              </p>
+            )}
           </section>
         </div>
       )}
 
-      {/* TAB: RISKS (1 donut chart + clean filterable risk ledger) */}
+      {/* TAB: RISKS */}
       {activeTab === 'risks' && (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-8">
           <DonutCard
             title="Stockout Risk Distribution"
             subtitle={risk ? `${risk.total_products_analysed.toLocaleString('en-IN')} evaluated` : 'Not run'}
-            centerLabel="SKUs"
+            centerLabel="Products"
             segments={riskSegments}
+            caption={riskCaption}
             emptyIcon="health_and_safety"
             emptyTitle="Risk analysis not run yet"
             emptyBody="Run inventory risk analysis to view stockout, excess, slow, and dead stock risks."
@@ -2110,7 +2213,7 @@ export const InsightsPage: React.FC = () => {
 
           {risk && (
             <section className="bg-surface border border-line rounded-lg overflow-hidden flex flex-col">
-              <div className="px-5 py-3 border-b border-line flex flex-wrap items-center justify-between gap-3">
+              <div className="px-6 py-3.5 border-b border-line flex flex-wrap items-center justify-between gap-3">
                 <div className="inline-flex rounded-md bg-rail/80 p-0.5 border border-line overflow-x-auto">
                   {([
                     ['stockouts', `Stockouts (${stockoutRiskItems.length})`],
@@ -2174,30 +2277,30 @@ export const InsightsPage: React.FC = () => {
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-surface-muted border-b border-line">
                       <tr>
-                        <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
+                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
                         <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">On Hand</th>
                         <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Days Cover</th>
-                        <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Risk</th>
+                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Risk</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
                       {filteredStockouts.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-5 py-8 text-center font-body text-body-sm text-ink-muted">
+                          <td colSpan={4} className="px-6 py-8 text-center font-body text-body-sm text-ink-muted">
                             No matching stockout items found.
                           </td>
                         </tr>
                       ) : (
                         filteredStockouts.slice(0, 40).map((s) => (
                           <tr key={s.product_id} className="hover:bg-surface-muted">
-                            <td className="px-5 py-2.5 font-label text-label-sm text-ink">{s.product_name}</td>
+                            <td className="px-6 py-2.5 font-label text-label-sm text-ink">{s.product_name}</td>
                             <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {s.current_stock === null ? '—' : s.current_stock.toLocaleString('en-IN')}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {s.days_until_stockout === null ? '—' : `${Math.round(s.days_until_stockout)}d`}
                             </td>
-                            <td className="px-5 py-2.5 whitespace-nowrap">
+                            <td className="px-6 py-2.5 whitespace-nowrap">
                               <span className={`px-2 py-0.5 rounded-sm font-label text-[11.5px] ${riskBadgeClass(s.risk_level)}`}>
                                 {s.risk_level}
                               </span>
@@ -2213,30 +2316,30 @@ export const InsightsPage: React.FC = () => {
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-surface-muted border-b border-line">
                       <tr>
-                        <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
+                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
                         <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Excess Qty</th>
                         <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Cover Days</th>
-                        <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Excess Value</th>
+                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Excess Value</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
                       {filteredExcess.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-5 py-8 text-center font-body text-body-sm text-ink-muted">
+                          <td colSpan={4} className="px-6 py-8 text-center font-body text-body-sm text-ink-muted">
                             No excess stock items found.
                           </td>
                         </tr>
                       ) : (
                         filteredExcess.slice(0, 40).map((item) => (
                           <tr key={item.product_id} className="hover:bg-surface-muted">
-                            <td className="px-5 py-2.5 font-label text-label-sm text-ink">{item.product_name}</td>
+                            <td className="px-6 py-2.5 font-label text-label-sm text-ink">{item.product_name}</td>
                             <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {item.excess_quantity.toLocaleString('en-IN')}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {Math.round(item.stock_cover_days)}d
                             </td>
-                            <td className="px-5 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
+                            <td className="px-6 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {formatWholeINR(item.excess_value)}
                             </td>
                           </tr>
@@ -2250,30 +2353,30 @@ export const InsightsPage: React.FC = () => {
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-surface-muted border-b border-line">
                       <tr>
-                        <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
+                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
                         <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">On Hand</th>
                         <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Days No Sale</th>
-                        <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Stock Value</th>
+                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Stock Value</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
                       {(riskSubTab === 'slow' ? filteredSlow : filteredDead).length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-5 py-8 text-center font-body text-body-sm text-ink-muted">
+                          <td colSpan={4} className="px-6 py-8 text-center font-body text-body-sm text-ink-muted">
                             No {riskSubTab} stock items found.
                           </td>
                         </tr>
                       ) : (
                         (riskSubTab === 'slow' ? filteredSlow : filteredDead).slice(0, 40).map((item) => (
                           <tr key={item.product_id} className="hover:bg-surface-muted">
-                            <td className="px-5 py-2.5 font-label text-label-sm text-ink">{item.product_name}</td>
+                            <td className="px-6 py-2.5 font-label text-label-sm text-ink">{item.product_name}</td>
                             <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {item.current_stock.toLocaleString('en-IN')}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {item.days_without_sale === null ? '—' : `${item.days_without_sale}d`}
                             </td>
-                            <td className="px-5 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
+                            <td className="px-6 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
                               {formatWholeINR(item.stock_value)}
                             </td>
                           </tr>
@@ -2288,7 +2391,7 @@ export const InsightsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Model Comparison Modal (triggered only from inside Technical details) */}
+      {/* Model Comparison Modal */}
       {(comparisonLoading || comparisonData) && (
         <div
           role="dialog"
