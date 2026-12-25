@@ -23,6 +23,9 @@ async function startServer() {
     });
   });
 
+  const screenshotsDir = path.resolve(__dirname, 'public', 'screenshots');
+  app.use('/screenshots', express.static(screenshotsDir));
+
   if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

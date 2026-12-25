@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Compass — PPT & Documentation Screenshots</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #faf9f7;
+        --surface: #ffffff;
+        --surface-muted: #f4f2ee;
+        --border: #e7e4de;
+        --ink: #141413;
+        --ink-muted: #65635e;
+        --teal: #0f766e;
+        --teal-soft: #ecf7f5;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      .shell {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 40px 28px 72px;
+      }
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 20px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 32px;
+      }
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: var(--ink);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+      }
+      .brand-name {
+        font-weight: 700;
+        font-size: 14px;
+        letter-spacing: -0.01em;
+      }
+      .brand-divider {
+        color: #cbc7bf;
+      }
+      .brand-sub {
+        font-size: 13px;
+        color: var(--ink-muted);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(26px, 3vw, 34px);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+      }
+      .subtitle {
+        margin: 0;
+        font-size: 14px;
+        color: var(--ink-muted);
+        max-width: 640px;
+        line-height: 1.55;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+      }
+      .btn:active {
+        transform: translateY(1px);
+      }
+      .btn-primary {
+        background: var(--ink);
+        color: #ffffff;
+      }
+      .btn-primary:hover {
+        background: #292826;
+      }
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--ink);
+        border-color: var(--border);
+      }
+      .btn-secondary:hover {
+        background: var(--surface-muted);
+      }
+      .meta-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 24px;
+        font-size: 13px;
+        color: var(--ink-muted);
+      }
+      .mono {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 12px;
+      }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        background: var(--teal-soft);
+        color: var(--teal);
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+        gap: 24px;
+      }
+      @media (max-width: 560px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        transition: border-color 160ms ease, box-shadow 160ms ease;
+      }
+      .card:hover {
+        border-color: #d5d0c7;
+        box-shadow: 0 10px 28px -18px rgba(20, 20, 19, 0.22);
+      }
+      .preview-wrap {
+        position: relative;
+        background: var(--surface-muted);
+        border-bottom: 1px solid var(--border);
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        cursor: zoom-in;
+      }
+      .preview-wrap img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+        display: block;
+        transition: transform 240ms ease;
+      }
+      .card:hover .preview-wrap img {
+        transform: scale(1.015);
+      }
+      .slide-tag {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        background: rgba(20, 20, 19, 0.86);
+        color: #ffffff;
+        padding: 4px 9px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .card-body {
+        padding: 18px 20px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        flex: 1;
+      }
+      .card-head h2 {
+        margin: 0 0 5px;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+      }
+      .card-head p {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ink-muted);
+        line-height: 1.5;
+      }
+      .card-footer {
+        margin-top: auto;
+        padding-top: 12px;
+        border-top: 1px solid #f0ede8;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .filename {
+        color: var(--ink-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .card-btns {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .btn-sm {
+        height: 34px;
+        padding: 0 12px;
+        font-size: 12.5px;
+      }
+
+      /* Lightbox */
+      .lightbox {
+        position: fixed;
+        inset: 0;
+        background: rgba(20, 20, 19, 0.82);
+        backdrop-filter: blur(4px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 28px;
+        z-index: 100;
+      }
+      .lightbox.open {
+        display: flex;
+      }
+      .lightbox-inner {
+        background: var(--surface);
+        border-radius: 12px;
+        max-width: 1240px;
+        width: 100%;
+        max-height: 92vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .lightbox-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .lightbox-title {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .lightbox-scroll {
+        overflow: auto;
+        background: #f4f2ee;
+        padding: 18px;
+        text-align: center;
+      }
+      .lightbox-scroll img {
+        max-width: 100%;
+        height: auto;
+        border-radius: 8px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <div class="brand-row">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor"></polygon>
+              </svg>
+            </span>
+            <span class="brand-name">Compass</span>
+            <span class="brand-divider">|</span>
+            <span class="brand-sub">Documentation &amp; PPT Asset Pack</span>
+          </div>
+          <h1>Presentation Screenshots</h1>
+          <p class="subtitle">
+            12 retina-resolution PNG captures of every screen and workflow in Compass. Click any screenshot to inspect full size, download individual slides, or grab all 12 PNGs at once.
+          </p>
+        </div>
+
+        <div class="actions">
+          <a href="/" class="btn btn-secondary">Open Live App</a>
+          <a href="./compass-ppt-screenshots.zip" download="compass-ppt-screenshots.zip" class="btn btn-primary">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Download All (ZIP · 12 PNGs)
+          </a>
+        </div>
+      </header>
+
+      <div class="meta-bar">
+        <span>Saved in project folder: <strong class="mono">public/screenshots/</strong></span>
+        <span id="downloadStatus" class="status-pill">Ready · 2880px Retina PNG</span>
+      </div>
+
+      <section class="grid" id="gallery"></section>
+    </main>
+
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+      <div class="lightbox-inner">
+        <div class="lightbox-bar">
+          <div>
+            <div class="lightbox-title" id="lbTitle"></div>
+            <div class="mono" style="color: var(--ink-muted)" id="lbFile"></div>
+          </div>
+          <div class="card-btns">
+            <a id="lbDownload" class="btn btn-primary btn-sm" download>Download PNG</a>
+            <button type="button" id="lbClose" class="btn btn-secondary btn-sm">Close</button>
+          </div>
+        </div>
+        <div class="lightbox-scroll">
+          <img id="lbImg" alt="" />
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const slides = [
+        {
+          slide: 'Slide 01',
+          file: '01_sign_in.png',
+          title: 'Sign In & Live Product Preview',
+          caption: 'Editorial split-screen authentication featuring live demand forecast preview, automated action queue, and lockable desktop viewport.'
+        },
+        {
+          slide: 'Slide 02',
+          file: '02_create_account.png',
+          title: 'Create Account & Workspace Onboarding',
+          caption: 'Guided business registration with real-time password strength checks and 60-day demand outlook preview.'
+        },
+        {
+          slide: 'Slide 03',
+          file: '03_empty_workspace.png',
+          title: 'Fresh Post-Sign-In Empty State',
+          caption: 'Clean workspace ready for a Tally/CSV upload or 1-click sample inventory restoration.'
+        },
+        {
+          slide: 'Slide 04',
+          file: '04_compass_loading_screen.png',
+          title: 'Minimal Rotating Compass Loader',
+          caption: 'Calm 3.5-second loading transition shown when importing inventory data or loading the demo dataset.'
+        },
+        {
+          slide: 'Slide 05',
+          file: '05_todays_priorities_dashboard.png',
+          title: "Today's Priorities Dashboard",
+          caption: 'Executive KPI summary, urgent stockout & cost-hike action table, 2-month demand outlook chart, and stock health breakdown.'
+        },
+        {
+          slide: 'Slide 06',
+          file: '06_sku_reorder_po_drawer.png',
+          title: 'SKU Stockout & Purchase Order Drawer',
+          caption: 'Projected stock runway visualization, safety stock/ROP parameters, CSV PO download, and instant reorder confirmation.'
+        },
+        {
+          slide: 'Slide 07',
+          file: '07_cost_hike_review_drawer.png',
+          title: 'Supplier Cost-Hike & Margin Review',
+          caption: 'Detects supplier unit-cost increases (+11.5%), calculates margin compression, and recommends an updated selling price.'
+        },
+        {
+          slide: 'Slide 08',
+          file: '08_insights_analytics.png',
+          title: 'Insights & Performance Analytics',
+          caption: '6-month sales vs. purchase trends, category revenue share, monthly stock movement, and top-performing SKU sparklines.'
+        },
+        {
+          slide: 'Slide 09',
+          file: '09_recommendations_action_plan.png',
+          title: 'Recommendations & Overstock Savings',
+          caption: 'Multi-SKU reorder checklist with Festive (+20%) / Peak (+40%) demand scenarios and dead-stock capital release planner.'
+        },
+        {
+          slide: 'Slide 10',
+          file: '10_stock_advisor.png',
+          title: 'Compass Stock Advisor',
+          caption: 'Plain-English inventory Q&A grounded in uploaded stock data, surfacing prioritized 15-day stockout tables and key signals.'
+        },
+        {
+          slide: 'Slide 11',
+          file: '11_upload_data_cleaning.png',
+          title: 'CSV / Tally Upload & Auto-Cleaning',
+          caption: 'Side-by-side raw vs. cleaned preview showing duplicate removal, date standardization, and product/category normalization.'
+        },
+        {
+          slide: 'Slide 12',
+          file: '12_profile_and_settings.png',
+          title: 'Profile & Workspace Settings',
+          caption: 'Account security, GST & business registration details, and regional currency/date defaults.'
+        }
+      ];
+
+      const gallery = document.getElementById('gallery');
+      const lightbox = document.getElementById('lightbox');
+      const lbImg = document.getElementById('lbImg');
+      const lbTitle = document.getElementById('lbTitle');
+      const lbFile = document.getElementById('lbFile');
+      const lbDownload = document.getElementById('lbDownload');
+      const statusEl = document.getElementById('downloadStatus');
+
+      function openLightbox(item) {
+        lbImg.src = './' + item.file;
+        lbImg.alt = item.title;
+        lbTitle.textContent = item.slide + ' — ' + item.title;
+        lbFile.textContent = item.file;
+        lbDownload.href = './' + item.file;
+        lbDownload.setAttribute('download', item.file);
+        lightbox.classList.add('open');
+      }
+
+      document.getElementById('lbClose').addEventListener('click', () => lightbox.classList.remove('open'));
+      lightbox.addEventListener('click', (e) => {
+        if (e.target === lightbox) lightbox.classList.remove('open');
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') lightbox.classList.remove('open');
+      });
+
+      slides.forEach((item) => {
+        const card = document.createElement('article');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="preview-wrap" title="Click to preview full resolution">
+            <img src="./${item.file}" alt="${item.title}" loading="lazy" />
+            <span class="slide-tag">${item.slide}</span>
+          </div>
+          <div class="card-body">
+            <div class="card-head">
+              <h2>${item.title}</h2>
+              <p>${item.caption}</p>
+            </div>
+            <div class="card-footer">
+              <span class="mono filename">${item.file}</span>
+              <div class="card-btns">
+                <button type="button" class="btn btn-secondary btn-sm preview-btn">Full View</button>
+                <a href="./${item.file}" download="${item.file}" class="btn btn-primary btn-sm">Download PNG</a>
+              </div>
+            </div>
+          </div>
+        `;
+        card.querySelector('.preview-wrap').addEventListener('click', () => openLightbox(item));
+        card.querySelector('.preview-btn').addEventListener('click', () => openLightbox(item));
+        gallery.appendChild(card);
+      });
+    </script>
+  </body>
+</html>

@@ -1,16 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  type DemandForecastItem,
   type LatestAnalyticsResponse,
-  type ProductAnalyticsItem,
   type ReorderLatestResponse,
+  type ReorderRecommendationItem,
   type RiskLatestResponse,
   type StockoutRiskItem,
   getCriticalHighRisksApi,
-  getDemandForecastsApi,
   getLatestAnalyticsApi,
+  getLatestReorderRecommendationsApi,
   getLatestRiskSummaryApi,
-  getProductPerformanceApi,
   getReorderSummaryApi,
   runAnalyticsApi,
   runReorderAnalysisApi,
@@ -20,17 +18,50 @@ import { getStoredTokens } from '../api/client';
 import { AnimatedNumber } from '../components/AnimatedNumber';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { useCompass } from '../context/CompassContext';
-import { formatINR } from '../data/compassDemoData';
-import { formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
+import { formatAxisINR, formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
 
-type UrgentTab = 'all' | 'stockout' | 'cost_hike';
-type RealWatchTab = 'top_forecast' | 'anomalies' | 'zero_sales';
+interface UrgentRunwayRow {
+  productId: number;
+  productName: string;
+  currentStock: number | null;
+  daysUntilStockout: number | null;
+  statusLabel: string;
+  statusTone: 'danger' | 'warn' | 'muted' | 'accent';
+  orderQty: number | null;
+  estCost: number | null;
+  hasMissingRate: boolean;
+}
 
-function formatCompactAxisValue(val: number): string {
-  if (val >= 10000000) return `${(val / 10000000).toFixed(1)}Cr`;
-  if (val >= 100000) return `${(val / 100000).toFixed(1)}L`;
-  if (val >= 1000) return `${(val / 1000).toFixed(1)}k`;
-  return String(Math.round(val));
+const PRIORITY_RANK: Record<string, number> = {
+  CRITICAL: 0,
+  HIGH: 1,
+  MEDIUM: 2,
+  LOW: 3,
+  INSUFFICIENT_DATA: 4,
+};
+
+function formatShortDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function getStatusPresentation(
+  level: string | null | undefined,
+): { label: string; tone: UrgentRunwayRow['statusTone'] } {
+  switch ((level || '').toUpperCase()) {
+    case 'CRITICAL':
+      return { label: 'Critical', tone: 'danger' };
+    case 'HIGH':
+      return { label: 'High', tone: 'warn' };
+    case 'MEDIUM':
+      return { label: 'Medium', tone: 'muted' };
+    case 'LOW':
+      return { label: 'Low', tone: 'accent' };
+    default:
+      return { label: 'Review', tone: 'muted' };
+  }
 }
 
 export const HomePage: React.FC = () => {
@@ -38,37 +69,23 @@ export const HomePage: React.FC = () => {
     isAuthenticated,
     uploadBatches,
     refreshUploadBatches,
-    skus,
-    activities,
-    isDemoCleared,
-    clearDemoData,
-    restoreDemoData,
     setImportModalOpen,
-    openSkuDrawer,
     navigate,
     showToast,
   } = useCompass();
 
-  // Real backend Phase 5 & Phase 6 state
   const [analytics, setAnalytics] = useState<LatestAnalyticsResponse | null>(null);
-  const [topForecasts, setTopForecasts] = useState<DemandForecastItem[]>([]);
-  const [watchProducts, setWatchProducts] = useState<ProductAnalyticsItem[]>([]);
   const [riskSummary, setRiskSummary] = useState<RiskLatestResponse | null>(null);
   const [reorderSummary, setReorderSummary] = useState<ReorderLatestResponse | null>(null);
+  const [reorderItems, setReorderItems] = useState<ReorderRecommendationItem[]>([]);
   const [criticalHighRows, setCriticalHighRows] = useState<StockoutRiskItem[]>([]);
-  const [analyticsLoading, setAnalyticsLoading] = useState(false);
-  const [isRunningAnalytics, setIsRunningAnalytics] = useState(false);
-  const [isRunningRisk, setIsRunningRisk] = useState(false);
-  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
-  const [realWatchTab, setRealWatchTab] = useState<RealWatchTab>('top_forecast');
 
-  // Demo & shared UI state
-  const [urgentTab, setUrgentTab] = useState<UrgentTab>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showAllActivities, setShowAllActivities] = useState(false);
-  const [hoveredOutlookIdx, setHoveredOutlookIdx] = useState<number | null>(null);
-  const [hoveredHealthLabel, setHoveredHealthLabel] = useState<string | null>(null);
-  const [hoveredCategoryName, setHoveredCategoryName] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [isRecalculating, setIsRecalculating] = useState(false);
+  const [isRunningRisk, setIsRunningRisk] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
 
   const hasProcessedBatches = useMemo(
@@ -76,336 +93,292 @@ export const HomePage: React.FC = () => {
     [uploadBatches],
   );
 
-  const loadBackendAnalytics = useCallback(async () => {
+  const loadHomeData = useCallback(async () => {
     if (!isAuthenticated || !getStoredTokens()) {
       setAnalytics(null);
+      setRiskSummary(null);
+      setReorderSummary(null);
+      setReorderItems([]);
+      setCriticalHighRows([]);
+      setErrorMessage(null);
       return;
     }
-    setAnalyticsLoading(true);
-    setAnalyticsError(null);
+
+    setLoading(true);
+    setErrorMessage(null);
     try {
       const latest = await getLatestAnalyticsApi();
       setAnalytics(latest);
-      if (latest.has_analysis && latest.analysis_id) {
-        const [fcRes, prodRes, riskRes, reoRes] = await Promise.all([
-          getDemandForecastsApi({ limit: 25, analysis_id: latest.analysis_id }),
-          getProductPerformanceApi({ limit: 100, analysis_id: latest.analysis_id }),
-          getLatestRiskSummaryApi(latest.analysis_id),
-          getReorderSummaryApi(latest.analysis_id),
-        ]);
-        setTopForecasts(fcRes.forecasts || []);
-        setWatchProducts(prodRes.products || []);
-        setRiskSummary(riskRes);
-        setReorderSummary(reoRes);
-        if (riskRes.has_risk_analysis) {
-          const critRes = await getCriticalHighRisksApi({ analysis_id: riskRes.analysis_id, limit: 10 });
-          setCriticalHighRows(critRes.results || []);
-        } else {
-          setCriticalHighRows([]);
-        }
-      } else {
-        setTopForecasts([]);
-        setWatchProducts([]);
+
+      if (!latest.has_analysis || !latest.analysis_id) {
         setRiskSummary(null);
         setReorderSummary(null);
+        setReorderItems([]);
+        setCriticalHighRows([]);
+        return;
+      }
+
+      const [riskSettled, reorderSumSettled, reorderItemsSettled, critSettled] =
+        await Promise.allSettled([
+          getLatestRiskSummaryApi(latest.analysis_id),
+          getReorderSummaryApi(latest.analysis_id),
+          getLatestReorderRecommendationsApi({
+            analysis_id: latest.analysis_id,
+            needs_reorder: true,
+            limit: 40,
+          }),
+          getCriticalHighRisksApi({
+            analysis_id: latest.analysis_id,
+            limit: 100,
+          }),
+        ]);
+
+      if (riskSettled.status === 'fulfilled') {
+        setRiskSummary(riskSettled.value);
+      } else {
+        setRiskSummary(null);
+      }
+
+      if (reorderSumSettled.status === 'fulfilled') {
+        setReorderSummary(reorderSumSettled.value);
+      } else {
+        setReorderSummary(null);
+      }
+
+      if (reorderItemsSettled.status === 'fulfilled') {
+        setReorderItems(reorderItemsSettled.value.results || []);
+      } else {
+        setReorderItems([]);
+      }
+
+      if (critSettled.status === 'fulfilled') {
+        setCriticalHighRows(critSettled.value.results || []);
+      } else {
         setCriticalHighRows([]);
       }
     } catch (err) {
-      setAnalyticsError(err instanceof Error ? err.message : 'Unable to load backend analytics.');
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to load overview data.');
     } finally {
-      setAnalyticsLoading(false);
+      setLoading(false);
     }
   }, [isAuthenticated]);
 
   useEffect(() => {
-    void loadBackendAnalytics();
-  }, [loadBackendAnalytics, uploadBatches]);
+    void loadHomeData();
+  }, [loadHomeData, uploadBatches]);
 
-  const handleRunAnalytics = async () => {
-    setIsRunningAnalytics(true);
-    setAnalyticsError(null);
+  const handleRecalculate = async () => {
+    setIsRecalculating(true);
+    setErrorMessage(null);
     try {
       const res = await runAnalyticsApi();
       if (res.analysis_id) {
-        try {
-          await runRiskAnalysisApi({ analysis_id: res.analysis_id });
+        const riskRun = await runRiskAnalysisApi({ analysis_id: res.analysis_id });
+        if (riskRun.has_risk_analysis) {
           await runReorderAnalysisApi({ analysis_id: res.analysis_id });
-        } catch {
-          // Risk/reorder analysis error is surfaced cleanly if triggered directly
         }
       }
       await refreshUploadBatches();
-      await loadBackendAnalytics();
-      showToast('Analytics, demand forecasting, risk analysis, and reorder recommendations completed.');
+      await loadHomeData();
+      showToast('Analytics, risk analysis, and reorder recommendations updated.');
     } catch (err) {
-      setAnalyticsError(err instanceof Error ? err.message : 'Failed to execute analytics & forecasting.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to recalculate analytics.');
     } finally {
-      setIsRunningAnalytics(false);
+      setIsRecalculating(false);
     }
   };
 
-  const handleRunRiskOnly = async () => {
+  const handleRunRiskAndReorder = async () => {
     if (!analytics?.analysis_id) return;
     setIsRunningRisk(true);
-    setAnalyticsError(null);
+    setErrorMessage(null);
     try {
       await runRiskAnalysisApi({ analysis_id: analytics.analysis_id });
-      await loadBackendAnalytics();
-      showToast('Phase 6 Inventory Risk Analysis completed and saved to PostgreSQL.');
+      await runReorderAnalysisApi({ analysis_id: analytics.analysis_id });
+      await loadHomeData();
+      showToast('Risk analysis and draft reorder plan calculated.');
     } catch (err) {
-      setAnalyticsError(err instanceof Error ? err.message : 'Failed to run inventory risk analysis.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to run risk and reorder analysis.');
     } finally {
       setIsRunningRisk(false);
     }
   };
 
-  // --- Legacy demo metrics (used ONLY when user has no real backend data & uses explicit demo mode) ---
-  const metrics = useMemo(() => {
-    const totalSkus = skus.length;
-    const totalUnits = skus.reduce((sum, s) => sum + s.currentStock, 0);
-    const categories = new Set(skus.map((s) => s.category));
-    const totalStockValue = skus.reduce((sum, s) => sum + s.stockValue, 0);
-    const outOfStockCount = skus.filter((s) => s.status === 'out_of_stock').length;
-    const lowOrHikeCount = skus.filter((s) => s.status === 'low_stock' || s.status === 'cost_hike').length;
-    const atRiskSkus = skus.filter(
-      (s) => s.status === 'out_of_stock' || s.status === 'low_stock' || s.status === 'cost_hike',
-    );
-    const reorderSkus = skus.filter((s) => s.recommendedQty > 0);
-    const reorderTotal = reorderSkus.reduce((sum, s) => sum + s.estOrderValue, 0);
-    const deadStockValue = skus
-      .filter((s) => s.status === 'dead_stock')
-      .reduce((sum, s) => sum + s.excessValue, 0);
+  // Join backend days_until_stockout by product_id onto reorder rows
+  const stockoutByProductId = useMemo(() => {
+    const map = new Map<number, StockoutRiskItem>();
+    criticalHighRows.forEach((row) => map.set(row.product_id, row));
+    return map;
+  }, [criticalHighRows]);
 
-    return {
-      totalSkus,
-      totalUnits,
-      categoryCount: categories.size,
-      totalStockValue,
-      outOfStockCount,
-      lowCount: Math.max(lowOrHikeCount, 0),
-      atRiskCount: atRiskSkus.length,
-      reorderOrderCount: reorderSkus.length,
-      reorderTotal,
-      deadStockValue,
-    };
-  }, [skus]);
+  const urgentData = useMemo(() => {
+    const hasReorder = Boolean(reorderSummary?.has_reorder_analysis && reorderItems.length > 0);
+    const hasRisk = Boolean(riskSummary?.has_risk_analysis && criticalHighRows.length > 0);
 
-  const urgentRows = useMemo(() => {
-    const allUrgent = skus.filter(
-      (s) => s.status === 'out_of_stock' || s.status === 'low_stock' || s.status === 'cost_hike',
-    );
-    const stockouts = allUrgent.filter((s) => s.urgentType === 'stockout');
-    const hikes = allUrgent.filter((s) => s.urgentType === 'cost_hike');
+    if (hasReorder) {
+      const sorted = [...reorderItems].sort((a, b) => {
+        const pa = PRIORITY_RANK[a.priority] ?? 9;
+        const pb = PRIORITY_RANK[b.priority] ?? 9;
+        if (pa !== pb) return pa - pb;
+        const da = stockoutByProductId.get(a.product_id)?.days_until_stockout ?? Number.POSITIVE_INFINITY;
+        const db = stockoutByProductId.get(b.product_id)?.days_until_stockout ?? Number.POSITIVE_INFINITY;
+        if (da !== db) return da - db;
+        return (a.current_stock ?? Number.POSITIVE_INFINITY) - (b.current_stock ?? Number.POSITIVE_INFINITY);
+      });
 
-    let pool = allUrgent;
-    if (urgentTab === 'stockout') pool = stockouts;
-    if (urgentTab === 'cost_hike') pool = hikes;
+      const rows: UrgentRunwayRow[] = sorted.slice(0, 5).map((item) => {
+        const matchedRisk = stockoutByProductId.get(item.product_id);
+        const pres = getStatusPresentation(item.priority || matchedRisk?.risk_level);
+        return {
+          productId: item.product_id,
+          productName: item.product_name,
+          currentStock: item.current_stock,
+          daysUntilStockout: matchedRisk?.days_until_stockout ?? null,
+          statusLabel: pres.label,
+          statusTone: pres.tone,
+          orderQty: item.suggested_quantity,
+          estCost: item.estimated_cost,
+          hasMissingRate: item.estimated_cost === null,
+        };
+      });
 
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      pool = pool.filter(
-        (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.skuCode.toLowerCase().includes(q) ||
-          s.supplier.toLowerCase().includes(q) ||
-          s.category.toLowerCase().includes(q),
-      );
-    } else if (urgentTab === 'all') {
-      pool = pool.slice(0, 3);
+      return {
+        source: 'reorder' as const,
+        rows,
+        totalCount: reorderSummary?.summary?.products_requiring_reorder ?? reorderItems.length,
+      };
     }
 
-    return {
-      rows: pool,
-      allCount: allUrgent.length,
-      stockoutCount: stockouts.length,
-      hikeCount: hikes.length,
-    };
-  }, [skus, urgentTab, searchQuery]);
-
-  const stockHealth = useMemo(() => {
-    const total = skus.length || 1;
-    const statsOf = (st: string) => {
-      const matched = skus.filter((s) => s.status === st);
-      return {
-        count: matched.length,
-        stockValue: matched.reduce((sum, s) => sum + s.stockValue, 0),
-        units: matched.reduce((sum, s) => sum + s.currentStock, 0),
-      };
-    };
-    const items = [
-      { label: 'In Stock', ...statsOf('in_stock'), colorHex: '#0F766E', dotClass: 'bg-accent' },
-      { label: 'Low Stock', ...statsOf('low_stock'), colorHex: '#B45309', dotClass: 'bg-warn' },
-      { label: 'Out of Stock', ...statsOf('out_of_stock'), colorHex: '#B91C1C', dotClass: 'bg-danger' },
-      { label: 'Overstock', ...statsOf('overstock'), colorHex: '#18181B', dotClass: 'bg-ink' },
-      { label: 'Dead Stock', ...statsOf('dead_stock'), colorHex: '#8A8A91', dotClass: 'bg-ink-subtle' },
-    ];
-    const ringOrder = [items[1], items[2], items[3], items[4], items[0]];
-    const circumference = 2 * Math.PI * 46;
-    let offset = 0;
-    const arcs = ringOrder.map((seg) => {
-      const len = (seg.count / total) * circumference;
-      const arc = { ...seg, len, offset };
-      offset -= len;
-      return arc;
-    });
-    return { items, arcs, total: skus.length };
-  }, [skus]);
-
-  const topCategories = useMemo(() => {
-    const map = new Map<string, { value: number; skuCount: number; units: number }>();
-    skus.forEach((s) => {
-      const cur = map.get(s.category) || { value: 0, skuCount: 0, units: 0 };
-      map.set(s.category, {
-        value: cur.value + s.stockValue,
-        skuCount: cur.skuCount + 1,
-        units: cur.units + s.currentStock,
+    if (hasRisk) {
+      const sorted = [...criticalHighRows].sort((a, b) => {
+        const pa = PRIORITY_RANK[a.risk_level] ?? 9;
+        const pb = PRIORITY_RANK[b.risk_level] ?? 9;
+        if (pa !== pb) return pa - pb;
+        const da = a.days_until_stockout ?? Number.POSITIVE_INFINITY;
+        const db = b.days_until_stockout ?? Number.POSITIVE_INFINITY;
+        return da - db;
       });
-    });
-    const list = Array.from(map.entries())
-      .map(([name, info]) => ({ name, ...info }))
-      .sort((a, b) => b.value - a.value);
-    const totalVal = list.reduce((sum, c) => sum + c.value, 0) || 1;
-    const maxVal = list[0]?.value || 1;
-    return list.map((c) => ({
-      ...c,
-      sharePct: Math.round((c.value / totalVal) * 100),
-      widthPct: Math.max(12, Math.round((c.value / maxVal) * 100)),
-    }));
-  }, [skus]);
 
-  // --- Mode A: Real PostgreSQL Analytics & Forecasts Dashboard ---
-  if (analytics?.has_analysis && analytics.summary) {
-    const summary = analytics.summary;
-    const fcOverview = analytics.forecasting_overview;
-    const trends = (analytics.monthly_trends || []).slice(-12);
-    const categories = analytics.categories || [];
-    const totalNextQty = fcOverview?.total_predicted_next_period_quantity || 0;
-    const forecastLabel = fcOverview?.forecast_date ? `${fcOverview.forecast_date.slice(2, 7)}*` : 'Next*';
+      const rows: UrgentRunwayRow[] = sorted.slice(0, 5).map((item) => {
+        const pres = getStatusPresentation(item.risk_level);
+        return {
+          productId: item.product_id,
+          productName: item.product_name,
+          currentStock: item.current_stock,
+          daysUntilStockout: item.days_until_stockout,
+          statusLabel: pres.label,
+          statusTone: pres.tone,
+          orderQty: null,
+          estCost: null,
+          hasMissingRate: false,
+        };
+      });
 
-    const chartPoints = [
-      ...trends.map((m) => ({
-        month: trends.length > 8 ? m.month.slice(2) : m.short_label,
-        fullLabel: m.label,
-        salesQty: m.sales_quantity,
-        purchQty: m.purchase_quantity,
-        salesVal: m.sales_value,
-        purchVal: m.purchase_value,
-        forecast: false,
-      })),
-      ...(fcOverview?.forecast_date
-        ? [
-            {
-              month: forecastLabel,
-              fullLabel: `${fcOverview.forecast_date} (Forecast)`,
-              salesQty: totalNextQty,
-              purchQty: null as number | null,
-              salesVal: 0,
-              purchVal: 0,
-              forecast: true,
-            },
-          ]
-        : []),
-    ];
-    const maxChartUnits = Math.max(
-      1,
-      ...chartPoints.map((pt) => Math.max(pt.salesQty || 0, pt.purchQty || 0)),
-    );
-    const chartScaleMax = Math.ceil(maxChartUnits * 1.15);
-    const plotCount = Math.max(chartPoints.length - 1, 1);
-    const plotCoords = chartPoints.map((pt, idx) => {
-      const cx = Math.round(54 + (idx / plotCount) * 562);
-      const salesY = Math.round(224 - (pt.salesQty / chartScaleMax) * 194);
-      const purchY = pt.purchQty !== null ? Math.round(224 - (pt.purchQty / chartScaleMax) * 194) : null;
-      return { ...pt, cx, salesY, purchY };
-    });
-    const actualCoords = plotCoords.filter((p) => !p.forecast);
-    const forecastCoords = plotCoords.filter((p) => p.forecast);
-    const salesPath = actualCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.cx} ${p.salesY}`).join(' ');
-    const purchPath = actualCoords
-      .filter((p) => p.purchY !== null)
-      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.cx} ${p.purchY}`)
-      .join(' ');
-    const forecastStart = actualCoords[actualCoords.length - 1];
-    const forecastPath =
-      forecastStart && forecastCoords.length > 0
-        ? `M ${forecastStart.cx} ${forecastStart.salesY} ` +
-          forecastCoords.map((p) => `L ${p.cx} ${p.salesY}`).join(' ')
-        : '';
+      const totalCount =
+        (riskSummary?.summary?.critical_stockout_products ?? 0) +
+        (riskSummary?.summary?.high_risk_products ?? 0);
 
-    const mov = summary.movement_breakdown;
-    const totalMov = Math.max(
-      mov.FAST_MOVING + mov.MEDIUM_MOVING + mov.SLOW_MOVING + mov.NON_MOVING,
-      1,
-    );
-    const movItems = [
-      { label: 'Fast Moving', count: mov.FAST_MOVING, colorHex: '#0F766E', dotClass: 'bg-accent' },
-      { label: 'Medium Moving', count: mov.MEDIUM_MOVING, colorHex: '#18181B', dotClass: 'bg-ink' },
-      { label: 'Slow Moving', count: mov.SLOW_MOVING, colorHex: '#B45309', dotClass: 'bg-warn' },
-      { label: 'Zero Sales', count: mov.NON_MOVING, colorHex: '#8A8A91', dotClass: 'bg-ink-subtle' },
-    ];
-    const circ = 2 * Math.PI * 46;
-    let movOffset = 0;
-    const movArcs = movItems.map((seg) => {
-      const len = (seg.count / totalMov) * circ;
-      const arc = { ...seg, len, offset: movOffset };
-      movOffset -= len;
-      return arc;
-    });
+      return {
+        source: 'risk' as const,
+        rows,
+        totalCount: totalCount || criticalHighRows.length,
+      };
+    }
 
-    const anomalyRows = watchProducts.filter(
-      (p) => p.stock_flags.includes('NEGATIVE_STOCK') || p.stock_flags.includes('ZERO_STOCK'),
-    );
-    const zeroSaleRows = watchProducts.filter((p) => p.sales_quantity === 0);
-    const q = searchQuery.trim().toLowerCase();
+    return { source: 'none' as const, rows: [] as UrgentRunwayRow[], totalCount: 0 };
+  }, [criticalHighRows, reorderItems, reorderSummary, riskSummary, stockoutByProductId]);
 
-    const filteredForecastRows = topForecasts
-      .filter((f) => !q || f.product_name.toLowerCase().includes(q) || (f.category || '').toLowerCase().includes(q))
-      .slice(0, q ? 12 : 5);
-    const filteredProductWatchRows = (realWatchTab === 'anomalies' ? anomalyRows : zeroSaleRows)
-      .filter((p) => !q || p.product_name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q))
-      .slice(0, q ? 12 : 5);
-
-    const maxCatSalesVal = Math.max(1, ...categories.map((c) => Math.max(c.sales_value, c.stock_value)));
-
+  // --- Signed-out state ---
+  if (!isAuthenticated || !getStoredTokens()) {
     return (
-      <>
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-page-title text-ink">Analytics &amp; Demand Overview</h1>
-              <span className="px-2 py-0.5 rounded-sm bg-surface-muted border border-line font-mono text-[11px] text-ink-muted">
-                {[analytics.batches?.sales_file_name, analytics.batches?.purchase_file_name, analytics.batches?.stock_file_name]
-                  .join(' ')
-                  .toLowerCase()
-                  .includes('synthetic')
-                  ? 'Synthetic Test Dataset'
-                  : 'Uploaded Business Ledger'}
-              </span>
-            </div>
-            <p className="font-body text-body-md text-ink-muted">
-              Analysis #{analytics.analysis_id} · Sales{' '}
-              {summary.sales_start_date ? `${summary.sales_start_date} to ${summary.sales_end_date}` : 'N/A'} · Stock
-              snapshot {summary.stock_snapshot_date || 'Not loaded'}
-            </p>
+      <section className="flex flex-col gap-6">
+        <header className="flex items-center justify-between border-b border-line pb-4">
+          <h1 className="font-display text-page-title text-ink whitespace-nowrap">Business Overview</h1>
+        </header>
+        <div className="border border-line rounded-lg bg-surface p-10 flex flex-col items-center text-center gap-3">
+          <span className="material-symbols-outlined text-[32px] text-ink-subtle" aria-hidden="true">
+            lock
+          </span>
+          <h2 className="font-display text-section-title text-ink">Sign in to view your inventory overview</h2>
+          <p className="font-body text-body-md text-ink-muted max-w-md">
+            Connect to your account to inspect sales trends, stock runway, and reorder recommendations from your uploaded data.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('login')}
+            className="btn-tactile mt-2 inline-flex items-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+          >
+            Sign In
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  // --- Initial loading skeleton ---
+  if (loading && !analytics) {
+    return (
+      <section aria-busy="true" aria-label="Loading business overview" className="flex flex-col gap-6">
+        <div className="flex items-center justify-between border-b border-line pb-4">
+          <div className="flex items-baseline gap-3">
+            <div className="h-7 w-52 rounded bg-rail animate-pulse" />
+            <div className="h-4 w-44 rounded bg-rail/80 animate-pulse hidden sm:block" />
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              disabled={isRunningAnalytics}
-              onClick={() => void handleRunAnalytics()}
-              className="btn-tactile inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-md border border-line bg-surface text-ink hover:bg-canvas font-label text-label-md transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-                refresh
-              </span>
-              <span>{isRunningAnalytics ? 'Running Models…' : 'Re-run Forecast'}</span>
-            </button>
+          <div className="flex gap-2">
+            <div className="h-9 w-28 rounded-md bg-rail animate-pulse" />
+            <div className="h-9 w-28 rounded-md bg-rail animate-pulse" />
+          </div>
+        </div>
+        <div className="border border-line rounded-lg bg-surface grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="p-5 flex flex-col gap-2">
+              <div className="h-3.5 w-28 rounded bg-rail animate-pulse" />
+              <div className="h-8 w-32 rounded bg-rail animate-pulse" />
+              <div className="h-3.5 w-24 rounded bg-rail/80 animate-pulse" />
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 h-80 rounded-lg border border-line bg-surface-muted animate-pulse" />
+          <div className="lg:col-span-4 flex flex-col gap-6">
+            <div className="h-44 rounded-lg border border-line bg-surface-muted animate-pulse" />
+            <div className="h-44 rounded-lg border border-line bg-surface-muted animate-pulse" />
+          </div>
+        </div>
+        <div className="h-72 rounded-lg border border-line bg-surface-muted animate-pulse" />
+      </section>
+    );
+  }
+
+  // --- Empty state when no analysis has been executed yet ---
+  if (!analytics?.has_analysis || !analytics.summary) {
+    return (
+      <section className="flex flex-col gap-6">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+          <div className="flex flex-wrap items-baseline gap-3 min-w-0">
+            <h1 className="font-display text-page-title text-ink whitespace-nowrap">Business Overview</h1>
+            <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">No analysis run yet</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {hasProcessedBatches && (
+              <button
+                type="button"
+                disabled={isRecalculating}
+                onClick={() => void handleRecalculate()}
+                className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  play_arrow
+                </span>
+                <span>{isRecalculating ? 'Running…' : 'Run Analysis'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
-              className="btn-tactile inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 shrink-0 whitespace-nowrap cursor-pointer"
+              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 upload_file
               </span>
               <span>Import Data</span>
@@ -413,897 +386,199 @@ export const HomePage: React.FC = () => {
           </div>
         </header>
 
-        {analyticsError && (
-          <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex items-center gap-2 font-body text-body-sm text-danger">
-            <span className="material-symbols-outlined text-[17px] shrink-0" aria-hidden="true">
-              error
-            </span>
-            <span>{analyticsError}</span>
-          </div>
-        )}
-
-        {analytics.warnings && analytics.warnings.length > 0 && (
-          <div className="border border-warn/30 rounded-lg bg-warn-soft px-4 py-3 flex flex-col gap-1 font-body text-body-sm text-warn">
-            {analytics.warnings.map((w, idx) => (
-              <div key={idx} className="flex items-start gap-2">
-                <span className="material-symbols-outlined text-[17px] shrink-0 mt-0.5" aria-hidden="true">
-                  warning
-                </span>
-                <span>{w}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Real 4-Metric Strip */}
-        <section
-          aria-label="Business summary"
-          className="animate-stagger-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-y border-line divide-y sm:divide-y-0 sm:divide-x divide-line"
-        >
-          <div className="py-5 sm:pr-6 flex flex-col gap-1" title={formatExactINR(summary.total_sales_value)}>
-            <span className="font-body text-body-sm text-ink-muted">Total Sales</span>
-            <AnimatedNumber
-              value={summary.total_sales_value}
-              format={formatCompactINR}
-              className="font-mono text-kpi text-ink tabular-nums"
-            />
-            <span className="font-body text-label-sm text-ok">
-              {formatQuantity(summary.total_sales_quantity, 'units')} · {summary.sales_months_covered} months
-            </span>
-          </div>
-          <div className="py-5 sm:px-6 flex flex-col gap-1" title={formatExactINR(summary.total_purchase_value)}>
-            <span className="font-body text-body-sm text-ink-muted">Total Purchases</span>
-            <AnimatedNumber
-              value={summary.total_purchase_value}
-              format={formatCompactINR}
-              className="font-mono text-kpi text-ink tabular-nums"
-            />
-            <span className="font-body text-label-sm text-ink-muted">
-              {formatQuantity(summary.total_purchase_quantity, 'units')} · {summary.unique_products} products
-            </span>
-          </div>
-          <div className="py-5 sm:px-6 flex flex-col gap-1" title={formatExactINR(summary.total_stock_value)}>
-            <span className="font-body text-body-sm text-ink-muted">Current Stock Value</span>
-            <AnimatedNumber
-              value={summary.total_stock_value}
-              format={formatCompactINR}
-              className="font-mono text-kpi text-ink tabular-nums"
-            />
-            <span className={`font-body text-label-sm ${summary.negative_stock_count > 0 ? 'text-danger' : 'text-ink-muted'}`}>
-              {formatQuantity(summary.total_stock_units, 'units')} · {summary.negative_stock_count} negative stock
-            </span>
-          </div>
-          <div className="py-5 sm:pl-6 flex flex-col gap-1">
-            <span className="font-body text-body-sm text-ink-muted">Next-Month Demand</span>
-            <AnimatedNumber
-              value={totalNextQty}
-              className="font-mono text-kpi text-ink tabular-nums"
-            />
-            <span className="font-body text-label-sm text-accent">
-              {fcOverview?.products_forecasted || 0} SKUs forecasted · {summary.active_products} active
-            </span>
-          </div>
-        </section>
-
-        {/* Phase 6 Inventory Risk Overview Strip */}
-        {riskSummary?.has_risk_analysis && riskSummary.summary ? (
-          <section aria-label="Inventory Risk Overview" className="border border-line rounded-lg bg-surface p-5 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-section-title text-ink">Inventory Risk Overview</h2>
-                <p className="font-body text-body-sm text-ink-muted">
-                  Stock snapshot {riskSummary.summary.snapshot_date || 'N/A'} ·{' '}
-                  {riskSummary.summary.total_products_analysed} products evaluated
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('recommendations')}
-                className="font-label text-label-sm text-accent hover:underline cursor-pointer"
-              >
-                {reorderSummary?.has_reorder_analysis && reorderSummary.summary
-                  ? `Open Reorder Plan (${reorderSummary.summary.products_requiring_reorder} to order · ${formatCompactINR(reorderSummary.summary.estimated_total_purchase_cost)}) →`
-                  : `Open Full Risk Analysis (${criticalHighRows.length} urgent) →`}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="border border-line rounded-md bg-surface-muted p-3.5">
-                <div className="font-body text-label-sm text-ink-muted">Critical Stockout</div>
-                <div className="font-mono text-section-title text-danger font-semibold tabular-nums mt-0.5">
-                  {riskSummary.summary.critical_stockout_products}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  {riskSummary.summary.negative_stock_products} negative · {riskSummary.summary.critical_cover_or_zero_products} ≤7d/zero
-                </div>
-              </div>
-              <div className="border border-line rounded-md bg-surface-muted p-3.5">
-                <div className="font-body text-label-sm text-ink-muted">High Stockout Risk</div>
-                <div className="font-mono text-section-title text-warn font-semibold tabular-nums mt-0.5">
-                  {riskSummary.summary.high_risk_products}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  7–14 days cover · {riskSummary.summary.medium_risk_products} medium risk
-                </div>
-              </div>
-              <div
-                className="border border-line rounded-md bg-surface-muted p-3.5"
-                title={formatExactINR(riskSummary.summary.overlapping_diagnostics.total_excess_value)}
-              >
-                <div className="font-body text-label-sm text-ink-muted">Excess Stock</div>
-                <div className="font-mono text-section-title text-ink font-semibold tabular-nums mt-0.5">
-                  {riskSummary.summary.excess_stock_products}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  {formatCompactINR(riskSummary.summary.overlapping_diagnostics.total_excess_value)} tied-up capital
-                </div>
-              </div>
-              <div className="border border-line rounded-md bg-surface-muted p-3.5">
-                <div className="font-body text-label-sm text-ink-muted">Slow &amp; Dead Stock</div>
-                <div className="font-mono text-section-title text-ink font-semibold tabular-nums mt-0.5">
-                  {riskSummary.summary.slow_moving_products + riskSummary.summary.dead_stock_products}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  {riskSummary.summary.slow_moving_products} slow · {riskSummary.summary.dead_stock_products} dead stock
-                </div>
-              </div>
-            </div>
-          </section>
-        ) : (
-          <section className="border border-line rounded-lg bg-surface-muted p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="font-label text-label-md text-ink">Inventory Risk Analysis Ready</div>
-              <p className="font-body text-body-sm text-ink-muted">
-                Run Phase 6 Stockout, Excess Stock, and Slow/Dead Stock analysis using Analysis #{analytics.analysis_id}.
-              </p>
+        {errorMessage && (
+          <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex items-center justify-between gap-3 font-body text-body-sm text-danger">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[17px] shrink-0" aria-hidden="true">
+                error
+              </span>
+              <span>{errorMessage}</span>
             </div>
             <button
               type="button"
-              disabled={isRunningRisk}
-              onClick={() => void handleRunRiskOnly()}
-              className="btn-tactile px-4 py-2 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              onClick={() => void loadHomeData()}
+              className="font-label text-label-sm underline whitespace-nowrap cursor-pointer"
             >
-              {isRunningRisk ? 'Analyzing Risks…' : 'Run Risk Analysis'}
+              Retry
             </button>
-          </section>
+          </div>
         )}
 
-        {/* Phase 7 Reorder & Purchase Overview Strip */}
-        {reorderSummary?.has_reorder_analysis && reorderSummary.summary && (
-          <section aria-label="Reorder Overview" className="border border-line rounded-lg bg-surface p-5 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-display text-section-title text-ink">Reorder &amp; Purchase Overview</h2>
-                  <span className="px-2 py-0.5 rounded-sm bg-warn-soft text-warn font-mono text-[10px]">
-                    DRAFT ONLY
-                  </span>
-                </div>
-                <p className="font-body text-body-sm text-ink-muted">
-                  {reorderSummary.config?.lead_time_days ?? 7}d lead time ·{' '}
-                  {reorderSummary.config?.service_level ?? 95}% service target
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => navigate('advisor')}
-                  className="font-label text-label-sm text-ink hover:text-accent cursor-pointer"
-                >
-                  Ask Qwen Advisor →
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('recommendations')}
-                  className="font-label text-label-sm text-accent hover:underline cursor-pointer"
-                >
-                  Open Draft POs &amp; Reorders →
-                </button>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="border border-line rounded-md bg-surface-muted p-3.5">
-                <div className="font-body text-label-sm text-ink-muted">Products Requiring Reorder</div>
-                <div className="font-mono text-section-title text-ink font-semibold tabular-nums mt-0.5">
-                  {reorderSummary.summary.products_requiring_reorder}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  of {reorderSummary.summary.total_products_evaluated} evaluated ({reorderSummary.summary.sufficient_stock_products} sufficient)
-                </div>
-              </div>
-              <div className="border border-line rounded-md bg-surface-muted p-3.5">
-                <div className="font-body text-label-sm text-ink-muted">Critical Reorders</div>
-                <div className="font-mono text-section-title text-danger font-semibold tabular-nums mt-0.5">
-                  {reorderSummary.summary.critical_reorder_products}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  {reorderSummary.summary.high_priority_reorder_products} high · {reorderSummary.summary.medium_priority_reorder_products} medium priority
-                </div>
-              </div>
-              <div className="border border-line rounded-md bg-surface-muted p-3.5">
-                <div className="font-body text-label-sm text-ink-muted">Recommended Order Qty</div>
-                <div className="font-mono text-section-title text-ink font-semibold tabular-nums mt-0.5">
-                  {reorderSummary.summary.total_recommended_quantity.toLocaleString('en-IN')}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  {reorderSummary.summary.items_with_supplier_count} matched supplier · {reorderSummary.summary.items_without_supplier_count} unassigned
-                </div>
-              </div>
-              <div
-                className="border border-line rounded-md bg-surface-muted p-3.5"
-                title={formatExactINR(reorderSummary.summary.estimated_total_purchase_cost)}
-              >
-                <div className="font-body text-label-sm text-ink-muted">Estimated Purchase Cost</div>
-                <div className="font-mono text-section-title text-ink font-semibold tabular-nums mt-0.5">
-                  {formatCompactINR(reorderSummary.summary.estimated_total_purchase_cost)}
-                </div>
-                <div className="font-body text-[11.5px] text-ink-muted">
-                  {reorderSummary.summary.priced_reorder_items_count} priced SKUs · {reorderSummary.summary.unpriced_reorder_items_count} missing rate
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Product Forecasts & Inventory Watchlist */}
-        <section aria-label="Forecast and Inventory Watchlist" className="animate-stagger-2 flex flex-col gap-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="font-display text-section-title text-ink">Demand Forecasts &amp; Inventory Signals</h2>
-              <div className="inline-flex items-center rounded-md bg-rail/80 p-0.5 border border-line">
-                <button
-                  type="button"
-                  onClick={() => setRealWatchTab('top_forecast')}
-                  className={`px-2.5 py-1 rounded-sm font-label text-label-sm border whitespace-nowrap transition-all cursor-pointer ${
-                    realWatchTab === 'top_forecast'
-                      ? 'bg-surface text-ink border-line shadow-[0_1px_2px_rgba(20,20,23,0.06)] font-semibold'
-                      : 'text-ink-muted hover:text-ink border-transparent'
-                  }`}
-                >
-                  Top Forecasts ({fcOverview?.products_forecasted || 0})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRealWatchTab('anomalies')}
-                  className={`px-2.5 py-1 rounded-sm font-label text-label-sm border whitespace-nowrap transition-all cursor-pointer ${
-                    realWatchTab === 'anomalies'
-                      ? 'bg-surface text-ink border-line shadow-[0_1px_2px_rgba(20,20,23,0.06)] font-semibold'
-                      : 'text-ink-muted hover:text-ink border-transparent'
-                  }`}
-                >
-                  Negative / Zero Stock ({summary.negative_stock_count + summary.zero_stock_count})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRealWatchTab('zero_sales')}
-                  className={`px-2.5 py-1 rounded-sm font-label text-label-sm border whitespace-nowrap transition-all cursor-pointer ${
-                    realWatchTab === 'zero_sales'
-                      ? 'bg-surface text-ink border-line shadow-[0_1px_2px_rgba(20,20,23,0.06)] font-semibold'
-                      : 'text-ink-muted hover:text-ink border-transparent'
-                  }`}
-                >
-                  Zero Sales ({summary.inactive_products})
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="relative">
-                <span
-                  className="material-symbols-outlined text-[16px] text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                >
-                  search
-                </span>
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search product..."
-                  aria-label="Search product"
-                  className="w-52 pl-8 pr-7 py-1.5 rounded-md border border-line hover:border-line-strong bg-surface font-body text-body-sm text-ink placeholder:text-ink-subtle shadow-[0_1px_2px_rgba(20,20,23,0.03)] focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none transition-colors"
-                />
-              </div>
+        <div className="border border-line rounded-lg bg-surface p-10 flex flex-col items-center text-center gap-3">
+          <span className="material-symbols-outlined text-[36px] text-ink-subtle" aria-hidden="true">
+            inventory_2
+          </span>
+          <h2 className="font-display text-section-title text-ink">
+            {hasProcessedBatches ? 'Your uploaded data is ready to analyze' : 'Import inventory data to get started'}
+          </h2>
+          <p className="font-body text-body-md text-ink-muted max-w-lg">
+            {hasProcessedBatches
+              ? 'Run analytics to populate sales and purchase totals, stock runway risks, and draft reorder recommendations.'
+              : 'Upload your sales, purchase, and stock snapshot files. All metrics and charts on Home are computed strictly from your processed files.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-2">
+            {hasProcessedBatches ? (
               <button
                 type="button"
-                onClick={() => navigate('insights')}
-                className="font-label text-label-md text-ink hover:text-accent transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                disabled={isRecalculating}
+                onClick={() => void handleRecalculate()}
+                className="btn-tactile inline-flex items-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
               >
-                All forecasts →
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  analytics
+                </span>
+                <span>{isRecalculating ? 'Calculating…' : 'Run Analysis & Forecasts'}</span>
               </button>
-            </div>
-          </div>
-
-          <div className="border border-line rounded-lg overflow-x-auto bg-surface">
-            {realWatchTab === 'top_forecast' ? (
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-surface-muted border-b border-line">
-                  <tr>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted">Product</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">Current Stock</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">Avg Monthly</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">
-                      Forecast ({fcOverview?.forecast_date || 'Next'})
-                    </th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted">Selected Model</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">Val MAE</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {filteredForecastRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center font-body text-body-sm text-ink-muted">
-                        No matching forecast rows found.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredForecastRows.map((row) => (
-                      <tr key={row.product_id} className="hover:bg-surface-muted transition-colors">
-                        <td className="px-4 py-3.5">
-                          <div className="font-label text-label-md text-ink">{row.product_name}</div>
-                          <div className="font-mono text-mono-sm text-ink-muted">
-                            {row.category} · {row.active_months} active mo
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-mono-sm text-right tabular-nums">
-                          {row.current_stock === null || row.current_stock === undefined ? (
-                            <span className="text-ink-muted">Missing</span>
-                          ) : row.current_stock < 0 ? (
-                            <span className="px-2 py-0.5 rounded-sm bg-danger-soft text-danger font-semibold">
-                              {row.current_stock} (Neg)
-                            </span>
-                          ) : (
-                            <span className="text-ink">{row.current_stock.toLocaleString('en-IN')}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-mono-sm text-ink text-right tabular-nums">
-                          {row.avg_monthly_demand.toLocaleString('en-IN')}
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-mono-sm text-accent font-semibold text-right tabular-nums">
-                          {row.status === 'FORECASTED' ? row.predicted_quantity.toLocaleString('en-IN') : '—'}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-sm font-label text-label-sm ${
-                              row.status === 'INSUFFICIENT_DATA'
-                                ? 'bg-rail text-ink-muted'
-                                : 'bg-accent-soft text-accent'
-                            }`}
-                          >
-                            {row.model_name}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-mono-sm text-ink text-right tabular-nums">
-                          {row.validation_mae !== null && row.validation_mae !== undefined
-                            ? row.validation_mae.toFixed(2)
-                            : '—'}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
             ) : (
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-surface-muted border-b border-line">
-                  <tr>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted">Product</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">Snapshot Stock</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">Stock Value</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted text-right">Hist. Sales Qty</th>
-                    <th className="px-4 py-3 font-label text-label-sm text-ink-muted">Flags</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {filteredProductWatchRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center font-body text-body-sm text-ink-muted">
-                        No products in this view.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredProductWatchRows.map((p) => (
-                      <tr key={p.product_id} className="hover:bg-surface-muted transition-colors">
-                        <td className="px-4 py-3.5">
-                          <div className="font-label text-label-md text-ink">{p.product_name}</div>
-                          <div className="font-mono text-mono-sm text-ink-muted">{p.category}</div>
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-mono-sm text-right tabular-nums">
-                          {p.current_stock === null ? (
-                            <span className="text-ink-muted">Missing</span>
-                          ) : (
-                            <span className={p.current_stock < 0 ? 'text-danger font-semibold' : 'text-ink'}>
-                              {p.current_stock.toLocaleString('en-IN')}
-                            </span>
-                          )}
-                        </td>
-                        <td
-                          className="px-4 py-3.5 font-mono text-mono-sm text-ink text-right tabular-nums"
-                          title={formatExactINR(p.stock_value)}
-                        >
-                          {p.stock_value === null ? '—' : formatCompactINR(p.stock_value)}
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-mono-sm text-ink text-right tabular-nums">
-                          {p.sales_quantity.toLocaleString('en-IN')}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-warn-soft text-warn font-mono text-[11px]">
-                            {p.stock_flags.join(', ') || p.movement_class}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(true)}
+                className="btn-tactile inline-flex items-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Import Data</span>
+              </button>
             )}
           </div>
-        </section>
-
-        {/* Analytics Split: Monthly Sales/Purchase & Forecast Outlook + Movement Breakdown */}
-        <div className="animate-stagger-3 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <article className="editorial-card lg:col-span-8 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-5 h-full">
-            <header className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-display text-section-title text-ink">Sales, Purchase &amp; Next-Period Outlook</h2>
-                <p className="font-body text-body-sm text-ink-muted mt-0.5">
-                  Recent {trends.length} months actual units vs next-period forecast ({forecastLabel})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('insights')}
-                className="font-label text-label-sm text-ink-muted hover:text-accent transition-colors shrink-0 whitespace-nowrap cursor-pointer"
-              >
-                Explore insights →
-              </button>
-            </header>
-
-            <div className="flex items-center justify-between gap-3 text-label-sm font-label text-ink-muted">
-              <div className="flex items-center gap-4">
-                <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-ink shrink-0" />
-                  <span>Sales Units</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-                  <span>Purchase Units</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <span className="w-3.5 border-t-2 border-dashed border-ink shrink-0" />
-                  <span>Forecast Units</span>
-                </span>
-              </div>
-              <span className="font-mono text-mono-sm text-ink-muted shrink-0">
-                Est: {formatQuantity(totalNextQty, 'units')}
-              </span>
-            </div>
-
-            <div className="w-full min-h-[260px] flex items-center">
-              <svg
-                viewBox="0 0 640 256"
-                className="w-full h-[260px] sm:h-[296px] overflow-visible"
-                role="img"
-                aria-label="Monthly sales purchase and forecast unit outlook"
-              >
-                {[1, 0.75, 0.5, 0.25, 0].map((ratio) => {
-                  const yPos = Math.round(224 - ratio * 194);
-                  const valLabel = formatCompactAxisValue(chartScaleMax * ratio);
-                  return (
-                    <g key={ratio} className="font-mono text-[11px]" fill="#52525B">
-                      <line
-                        x1="46"
-                        y1={yPos}
-                        x2="624"
-                        y2={yPos}
-                        stroke={ratio === 0 ? '#D5D2CB' : '#ECEAE4'}
-                        strokeWidth="1"
-                      />
-                      <text x="38" y={yPos + 4} textAnchor="end">
-                        {valLabel}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {purchPath && (
-                  <path d={purchPath} fill="none" stroke="#0F766E" strokeWidth="2.25" strokeLinecap="round" />
-                )}
-                {salesPath && (
-                  <path d={salesPath} fill="none" stroke="#141417" strokeWidth="2.5" strokeLinecap="round" />
-                )}
-                {forecastPath && (
-                  <path
-                    d={forecastPath}
-                    fill="none"
-                    stroke="#141417"
-                    strokeWidth="2.5"
-                    strokeDasharray="6 4"
-                    strokeLinecap="round"
-                  />
-                )}
-
-                {plotCoords.map((pt, idx) => {
-                  const isHovered = hoveredOutlookIdx === idx;
-                  return (
-                    <g key={pt.month + idx}>
-                      {isHovered && (
-                        <line
-                          x1={pt.cx}
-                          y1="20"
-                          x2={pt.cx}
-                          y2="224"
-                          stroke="#141417"
-                          strokeOpacity="0.25"
-                          strokeDasharray="3 3"
-                        />
-                      )}
-                      {pt.purchY !== null && (
-                        <circle
-                          cx={pt.cx}
-                          cy={pt.purchY}
-                          r={isHovered ? 4.5 : 2.75}
-                          fill="#FFFFFF"
-                          stroke="#0F766E"
-                          strokeWidth="1.75"
-                        />
-                      )}
-                      <circle
-                        cx={pt.cx}
-                        cy={pt.salesY}
-                        r={isHovered ? 5 : 3.25}
-                        fill={pt.forecast ? '#0F766E' : '#FFFFFF'}
-                        stroke="#141417"
-                        strokeWidth="2"
-                      />
-                      <text
-                        x={pt.cx}
-                        y="244"
-                        textAnchor="middle"
-                        className="font-mono text-[10px]"
-                        fill={pt.forecast || isHovered ? '#141417' : '#52525B'}
-                        fontWeight={pt.forecast || isHovered ? '600' : '500'}
-                      >
-                        {pt.month}
-                      </text>
-                      <rect
-                        x={pt.cx - 22}
-                        y="18"
-                        width="44"
-                        height="210"
-                        fill="transparent"
-                        className="cursor-pointer"
-                        onMouseEnter={(e) => {
-                          setHoveredOutlookIdx(idx);
-                          setChartTooltip({
-                            title: pt.fullLabel,
-                            subtitle: pt.forecast ? 'Selected-Model Forecast' : 'Historical Actuals',
-                            rows: pt.forecast
-                              ? [
-                                  {
-                                    label: 'Forecasted Units',
-                                    value: formatQuantity(pt.salesQty, 'units'),
-                                    dotColor: '#2DD4BF',
-                                    highlight: true,
-                                  },
-                                ]
-                              : [
-                                  {
-                                    label: 'Sales Units',
-                                    value: `${formatQuantity(pt.salesQty)} (${formatExactINR(pt.salesVal)})`,
-                                    dotColor: '#FFFFFF',
-                                    highlight: true,
-                                  },
-                                  {
-                                    label: 'Purchase Units',
-                                    value: `${formatQuantity(pt.purchQty || 0)} (${formatExactINR(pt.purchVal)})`,
-                                    dotColor: '#2DD4BF',
-                                  },
-                                ],
-                            x: e.clientX,
-                            y: e.clientY,
-                          });
-                        }}
-                        onMouseMove={(e) =>
-                          setChartTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                        }
-                        onMouseLeave={() => {
-                          setHoveredOutlookIdx(null);
-                          setChartTooltip(null);
-                        }}
-                      />
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
-          </article>
-
-          {/* Product Movement Donut */}
-          <article className="editorial-card lg:col-span-4 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-5 h-full">
-            <header className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-display text-section-title text-ink">Product Movement Profile</h2>
-                <p className="font-body text-body-sm text-ink-muted mt-0.5">
-                  {summary.active_products} active · {summary.inactive_products} zero-sale products
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('insights')}
-                className="font-label text-label-sm text-ink-muted hover:text-accent transition-colors shrink-0 whitespace-nowrap cursor-pointer"
-              >
-                Details →
-              </button>
-            </header>
-
-            <div className="flex flex-col sm:flex-row items-center gap-5 py-1">
-              <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
-                <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90" role="img" aria-label="Movement breakdown">
-                  <circle cx="60" cy="60" r="46" fill="none" stroke="#F2F0EC" strokeWidth="14" />
-                  {movArcs.map((arc) => (
-                    <circle
-                      key={arc.label}
-                      cx="60"
-                      cy="60"
-                      r="46"
-                      fill="none"
-                      stroke={arc.colorHex}
-                      strokeWidth="14"
-                      strokeDasharray={`${Math.max(arc.len - 2, 0).toFixed(1)} 289`}
-                      strokeDashoffset={arc.offset.toFixed(1)}
-                    />
-                  ))}
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-2">
-                  <span className="font-mono text-section-title text-ink font-semibold tabular-nums">
-                    {summary.unique_products}
-                  </span>
-                  <span className="font-body text-[11px] font-medium text-ink-muted leading-tight">Products</span>
-                </div>
-              </div>
-
-              <ul className="flex-1 w-full flex flex-col gap-1.5">
-                {movItems.map((item) => {
-                  const pct = Math.round((item.count / totalMov) * 100);
-                  return (
-                    <li key={item.label} className="flex items-center justify-between gap-2 px-2 py-1 rounded-md text-body-sm">
-                      <span className="inline-flex items-center gap-2 text-ink font-medium shrink-0">
-                        <span className={`w-2.5 h-2.5 rounded-sm ${item.dotClass} shrink-0`} />
-                        <span>{item.label}</span>
-                      </span>
-                      <span className="font-mono text-mono-sm text-ink tabular-nums shrink-0">
-                        <span className="text-ink-muted">{pct}%</span> · <span className="font-semibold">{item.count}</span>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          </article>
         </div>
-
-        {/* Bottom Split: Categories & Model Selection Distribution */}
-        <div className="animate-stagger-4 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <article className="editorial-card lg:col-span-6 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-4 h-full">
-            <header className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-section-title text-ink">Category Sales &amp; Stock Value</h2>
-              <span className="font-mono text-mono-sm text-ink font-semibold tabular-nums shrink-0" title={formatExactINR(summary.total_sales_value)}>
-                {formatCompactINR(summary.total_sales_value)}
-              </span>
-            </header>
-            <div className="flex flex-col gap-2.5 py-1">
-              {categories.slice(0, 6).map((cat, idx) => {
-                const wPct = Math.max(8, Math.round((Math.max(cat.sales_value, cat.stock_value) / maxCatSalesVal) * 100));
-                return (
-                  <div key={cat.category} className="flex flex-col gap-1" title={formatExactINR(cat.sales_value)}>
-                    <div className="flex items-center justify-between gap-2 text-body-sm">
-                      <span className="font-body text-ink font-medium truncate">
-                        {cat.category} ({cat.product_count})
-                      </span>
-                      <span className="font-mono text-mono-sm text-ink font-semibold tabular-nums">
-                        {formatCompactINR(cat.sales_value)}
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-rail overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${idx === 0 ? 'bg-ink' : idx === 1 ? 'bg-accent' : 'bg-ink/75'}`}
-                        style={{ width: `${wPct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </article>
-
-          <article className="editorial-card lg:col-span-6 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-4 h-full">
-            <header className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-section-title text-ink">Forecasting Model Selection Summary</h2>
-              <button
-                type="button"
-                onClick={() => navigate('insights')}
-                className="font-label text-label-sm text-accent hover:underline shrink-0 cursor-pointer"
-              >
-                Compare all 5 models →
-              </button>
-            </header>
-
-            <ul className="divide-y divide-line flex-1 flex flex-col justify-center">
-              {(fcOverview?.model_summary || []).map((m) => (
-                <li key={m.model_name} className="py-2.5 flex items-center justify-between gap-3">
-                  <div>
-                    <span className="font-label text-label-md text-ink">{m.model_name}</span>
-                  </div>
-                  <div className="font-mono text-mono-sm text-ink tabular-nums shrink-0">
-                    <span className="text-accent font-semibold">{m.selected_products} SKUs</span>
-                    {m.avg_mae !== null && <span className="text-ink-muted"> · MAE {m.avg_mae.toFixed(2)}</span>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </article>
-        </div>
-
-        <ChartTooltip data={chartTooltip} />
-      </>
+      </section>
     );
   }
 
-  // --- Mode B: Processed Backend Data Exists, No Analytics Run Yet ---
-  if (isAuthenticated && hasProcessedBatches && !analyticsLoading && !analytics?.has_analysis) {
-    return (
-      <>
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <h1 className="font-display text-page-title text-ink">Analytics &amp; Demand Overview</h1>
-            <p className="font-body text-body-md text-ink-muted">
-              Processed datasets are saved in PostgreSQL. Run analytics &amp; forecasting to compute insights and product predictions.
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="btn-tactile inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md border border-line bg-surface text-ink font-label text-label-md hover:bg-canvas cursor-pointer"
-            >
-              <span>Upload More Data</span>
-            </button>
-          </div>
-        </header>
+  // --- Populated Home View ---
+  const summary = analytics.summary;
+  const risk = riskSummary?.has_risk_analysis ? riskSummary.summary ?? null : null;
+  const reorder = reorderSummary?.has_reorder_analysis ? reorderSummary.summary ?? null : null;
+  const leadTimeDays = reorderSummary?.config?.lead_time_days ?? null;
 
-        {analyticsError && (
-          <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 font-body text-body-sm text-danger">
-            {analyticsError}
-          </div>
-        )}
+  const negativeStockCount = summary.negative_stock_count;
+  const updatedLabel = formatShortDate(analytics.completed_at || analytics.created_at);
+  const dateRangeLabel =
+    summary.sales_start_date && summary.sales_end_date
+      ? `${summary.sales_start_date} – ${summary.sales_end_date}`
+      : null;
 
-        <section className="animate-stagger-1 border border-line rounded-lg p-10 bg-surface-muted flex flex-col items-center justify-center text-center gap-4">
-          <div className="w-11 h-11 rounded-md bg-surface border border-line flex items-center justify-center text-accent">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-              insights
-            </span>
-          </div>
-          <div className="max-w-md flex flex-col gap-1">
-            <h2 className="font-display text-section-title text-ink">Ready to run Phase 5 Analytics &amp; Forecasting</h2>
-            <p className="font-body text-body-sm text-ink-muted">
-              COMPASS will analyze your processed sales, purchase, and stock snapshot records and evaluate Naive, Moving Average, Holt-Winters, XGBoost, and Croston/SBA per product.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={isRunningAnalytics}
-            onClick={() => void handleRunAnalytics()}
-            className="btn-tactile px-5 py-2.5 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 cursor-pointer"
-          >
-            {isRunningAnalytics ? 'Running Analytics & Forecasting…' : 'Run Analytics & Demand Forecasting'}
-          </button>
-        </section>
-      </>
-    );
-  }
+  const attentionCount = reorder
+    ? reorder.products_requiring_reorder
+    : risk
+      ? risk.critical_stockout_products + risk.high_risk_products
+      : null;
+  const criticalCount = reorder
+    ? reorder.critical_reorder_products
+    : risk
+      ? risk.critical_stockout_products
+      : null;
+  const attentionSubline = reorder
+    ? `${reorder.sufficient_stock_products.toLocaleString('en-IN')} sufficient of ${reorder.total_products_evaluated.toLocaleString('en-IN')}`
+    : risk
+      ? 'Critical & high stockout risk'
+      : 'Run risk & reorder analysis';
 
-  // --- Mode C: Existing Empty / Explicit Demo Workspace (preserved identically) ---
-  if (isDemoCleared || skus.length === 0) {
-    return (
-      <>
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <h1 className="font-display text-page-title text-ink">Today&apos;s Priorities</h1>
-            <p className="font-body text-body-md text-ink-muted">
-              No inventory dataset loaded. Import your Tally / CSV file or restore sample data to begin.
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => restoreDemoData()}
-              className="btn-tactile inline-flex items-center justify-center px-3.5 py-2 rounded-md border border-line bg-surface text-ink hover:bg-canvas font-label text-label-md transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Load Demo Data
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="btn-tactile inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-                upload_file
-              </span>
-              <span>Import Data</span>
-            </button>
-          </div>
-        </header>
+  // Stock Runway bar scaling relative to backend lead time (when available)
+  const runwayWindowDays = leadTimeDays && leadTimeDays > 0 ? Math.max(21, leadTimeDays * 3) : 21;
+  const leadMarkerPct =
+    leadTimeDays && leadTimeDays > 0 ? Math.min(95, (leadTimeDays / runwayWindowDays) * 100) : null;
 
-        <section className="animate-stagger-1 border border-line rounded-lg p-12 bg-surface-muted flex flex-col items-center justify-center text-center gap-4">
-          <div className="w-11 h-11 rounded-md bg-surface border border-line flex items-center justify-center text-ink">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-              inventory_2
-            </span>
-          </div>
-          <div className="max-w-md flex flex-col gap-1">
-            <h2 className="font-display text-section-title text-ink">Your workspace is ready for your stock ledger</h2>
-            <p className="font-body text-body-sm text-ink-muted">
-              Upload your sales, purchase, or inventory CSV/Excel export to generate stockout alerts, supplier cost comparisons, and demand outlooks.
-            </p>
-          </div>
-          <div className="flex items-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="btn-tactile px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 cursor-pointer"
-            >
-              Import Data
-            </button>
-            <button
-              type="button"
-              onClick={() => restoreDemoData()}
-              className="btn-tactile px-4 py-2 rounded-md border border-line bg-surface text-ink font-label text-label-md hover:bg-canvas cursor-pointer"
-            >
-              Load Demo Data
-            </button>
-          </div>
-        </section>
-      </>
-    );
-  }
+  // Inventory capital breakdown bar (uses non-overlapping excess value vs remaining stock value only when risk run exists)
+  const excessValue = risk?.overlapping_diagnostics.total_excess_value ?? null;
+  const totalStockValue = summary.total_stock_value;
+  const hasCapitalBar =
+    risk !== null && excessValue !== null && totalStockValue > 0 && excessValue >= 0;
+  const excessBarPct = hasCapitalBar
+    ? Math.min(100, Math.round((Math.min(excessValue, totalStockValue) / totalStockValue) * 1000) / 10)
+    : 0;
+  const remainingStockValue = hasCapitalBar ? Math.max(0, totalStockValue - Math.min(excessValue, totalStockValue)) : 0;
+  const remainingBarPct = hasCapitalBar ? Math.max(0, Math.round((100 - excessBarPct) * 10) / 10) : 0;
+
+  // Monthly Sales Revenue & Purchase Value Trend chart
+  const trends = (analytics.monthly_trends || []).slice(-12);
+  const svgW = 1080;
+  const svgH = 230;
+  const padLeft = 64;
+  const padRight = 32;
+  const padTop = 26;
+  const padBottom = 176;
+  const plotW = svgW - padLeft - padRight;
+  const plotH = padBottom - padTop;
+
+  const maxTrendVal = Math.max(
+    1,
+    ...trends.map((m) => Math.max(m.sales_value || 0, m.purchase_value || 0)),
+  );
+  const trendScaleMax = maxTrendVal * 1.15;
+
+  const trendPoints = trends.map((m, i) => {
+    const x =
+      trends.length === 1
+        ? padLeft + plotW / 2
+        : Math.round(padLeft + 36 + (i / (trends.length - 1)) * (plotW - 72));
+    const salesY = Math.round(padBottom - ((m.sales_value || 0) / trendScaleMax) * plotH);
+    const purchY = Math.round(padBottom - ((m.purchase_value || 0) / trendScaleMax) * plotH);
+    return {
+      ...m,
+      x,
+      salesY,
+      purchY,
+    };
+  });
+
+  const salesPolyline = trendPoints.map((p) => `${p.x},${p.salesY}`).join(' ');
+  const purchPolyline = trendPoints.map((p) => `${p.x},${p.purchY}`).join(' ');
+  const salesAreaPolygon =
+    trendPoints.length >= 2
+      ? `${salesPolyline} ${trendPoints[trendPoints.length - 1].x},${padBottom} ${trendPoints[0].x},${padBottom}`
+      : '';
+
+  const peakPoint =
+    trendPoints.length > 0
+      ? trendPoints.reduce((best, p) => (p.sales_value > best.sales_value ? p : best), trendPoints[0])
+      : null;
+
+  const avgMonthlySales =
+    trends.length > 0
+      ? trends.reduce((acc, m) => acc + (m.sales_value || 0), 0) / trends.length
+      : null;
+
+  const hitWidth = trendPoints.length > 1 ? Math.max(48, Math.floor((plotW - 40) / trendPoints.length)) : 120;
 
   return (
-    <>
-      {analyticsLoading && (
-        <div className="border border-line rounded-md bg-surface-muted px-4 py-2.5 font-body text-body-sm text-ink-muted">
-          Checking backend analytics…
+    <div className="flex flex-col gap-6">
+      {/* Top Header */}
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
+          <h1 className="font-display text-page-title text-ink whitespace-nowrap">Business Overview</h1>
+          <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">
+            {[dateRangeLabel, `${summary.active_products.toLocaleString('en-IN')} active SKUs`]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </div>
-      )}
-      {analyticsError && (
-        <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 font-body text-body-sm text-danger">
-          {analyticsError}
-        </div>
-      )}
 
-      {/* Calm Editorial Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-display text-page-title text-ink">Today&apos;s Priorities</h1>
-          <p className="font-body text-body-md text-ink-muted">
-            {metrics.outOfStockCount} fast-moving items are out of stock and{' '}
-            {skus.filter((s) => s.status === 'cost_hike').length > 0 ? '1 supplier raised prices' : 'stock is synced'}{' '}
-            since your Oct 2026 upload.
-          </p>
-        </div>
         <div className="flex items-center gap-2.5 shrink-0">
+          {updatedLabel && (
+            <span className="font-body text-body-sm text-ink-subtle hidden md:inline whitespace-nowrap">
+              Updated {updatedLabel}
+            </span>
+          )}
           <button
             type="button"
-            onClick={clearDemoData}
-            className="inline-flex items-center justify-center px-3 py-2 rounded-md text-ink-muted hover:text-ink hover:bg-canvas font-label text-label-md transition-colors whitespace-nowrap cursor-pointer"
+            disabled={isRecalculating}
+            onClick={() => void handleRecalculate()}
+            className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span>Clear Demo</span>
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              refresh
+            </span>
+            <span>{isRecalculating ? 'Recalculating…' : 'Recalculate'}</span>
           </button>
           <button
             type="button"
             onClick={() => setImportModalOpen(true)}
-            className="btn-tactile inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 shrink-0 whitespace-nowrap cursor-pointer"
+            className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-md transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
               upload_file
             </span>
             <span>Import Data</span>
@@ -1311,414 +586,681 @@ export const HomePage: React.FC = () => {
         </div>
       </header>
 
-      {/* Clean 4-Metric Strip */}
+      {/* API Error Banner */}
+      {errorMessage && (
+        <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex items-center justify-between gap-3 font-body text-body-sm text-danger">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="material-symbols-outlined text-[17px] shrink-0" aria-hidden="true">
+              error
+            </span>
+            <span className="truncate">{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadHomeData()}
+            className="font-label text-label-sm underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Single Negative Stock Alert */}
+      {negativeStockCount > 0 && (
+        <div
+          role="alert"
+          className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 text-danger font-body text-body-sm min-w-0">
+            <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+              warning
+            </span>
+            <span>
+              <strong className="font-semibold tabular-nums">
+                {negativeStockCount.toLocaleString('en-IN')}{' '}
+                {negativeStockCount === 1 ? 'product has' : 'products have'} negative stock
+              </strong>{' '}
+              in the latest snapshot. Verify physical counts before confirming orders.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('recommendations')}
+            className="font-label text-label-sm text-danger hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Review items →
+          </button>
+        </div>
+      )}
+
+      {/* 4-Column Compact KPI Summary Strip */}
       <section
-        aria-label="Inventory summary"
-        className="animate-stagger-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-y border-line divide-y sm:divide-y-0 sm:divide-x divide-line"
+        aria-label="Key business metrics"
+        className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="py-5 sm:pr-6 flex flex-col gap-1">
-          <span className="font-body text-body-sm text-ink-muted">Active Products</span>
-          <AnimatedNumber value={metrics.totalSkus} className="font-mono text-kpi text-ink tabular-nums" />
-          <span className="font-body text-label-sm text-ink-muted">
-            {metrics.totalUnits} units · {metrics.categoryCount} categories
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_sales_value)}>
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+            {summary.sales_months_covered > 0
+              ? `Total Sales (${summary.sales_months_covered}M)`
+              : 'Total Sales'}
+          </span>
+          <div className="flex items-baseline justify-between gap-2">
+            <AnimatedNumber
+              value={summary.total_sales_value}
+              format={(n) => formatCompactINR(n, '—')}
+              className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+            />
+            {summary.sales_growth_pct !== null && (
+              <span
+                className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
+                  summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
+                }`}
+              >
+                {summary.sales_growth_pct >= 0 ? '+' : ''}
+                {summary.sales_growth_pct.toFixed(1)}%
+              </span>
+            )}
+          </div>
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">
+            {formatQuantity(summary.total_sales_quantity, 'units')} sold
           </span>
         </div>
-        <div className="py-5 sm:px-6 flex flex-col gap-1">
-          <span className="font-body text-body-sm text-ink-muted">Total Stock Value</span>
-          <AnimatedNumber
-            value={metrics.totalStockValue}
-            format={formatINR}
-            className="font-mono text-kpi text-ink tabular-nums"
-          />
-          <span className="font-body text-label-sm text-accent">+18% sales · Excl. GST</span>
-        </div>
-        <div className="py-5 sm:px-6 flex flex-col gap-1">
-          <span className="font-body text-body-sm text-ink-muted">At-Risk SKUs</span>
-          <AnimatedNumber value={metrics.atRiskCount} className="font-mono text-kpi text-ink tabular-nums" />
-          <span className="font-body text-label-sm text-danger">
-            {metrics.outOfStockCount} out of stock · {Math.max(metrics.atRiskCount - metrics.outOfStockCount, 0)} low
+
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_purchase_value)}>
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+            {summary.sales_months_covered > 0
+              ? `Total Purchases (${summary.sales_months_covered}M)`
+              : 'Total Purchases'}
+          </span>
+          <div className="flex items-baseline justify-between gap-2">
+            <AnimatedNumber
+              value={summary.total_purchase_value}
+              format={(n) => formatCompactINR(n, '—')}
+              className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+            />
+          </div>
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">
+            {formatQuantity(summary.total_purchase_quantity, 'units')} received
           </span>
         </div>
-        <div className="py-5 sm:pl-6 flex flex-col gap-1">
-          <span className="font-body text-body-sm text-ink-muted">Suggested Reorders</span>
-          <AnimatedNumber
-            value={metrics.reorderTotal}
-            format={formatINR}
-            className="font-mono text-kpi text-ink tabular-nums"
-          />
-          <span className="font-body text-label-sm text-ink-muted">{metrics.reorderOrderCount} orders · Excl. GST</span>
+
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_stock_value)}>
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Current Stock Value</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <AnimatedNumber
+              value={summary.total_stock_value}
+              format={(n) => formatCompactINR(n, '—')}
+              className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+            />
+          </div>
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">
+            {formatQuantity(summary.total_stock_units, 'units')} on hand
+          </span>
+        </div>
+
+        <div className="px-5 py-4 flex flex-col gap-1">
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+            Products Requiring Attention
+          </span>
+          <div className="flex items-baseline justify-between gap-2">
+            {attentionCount !== null ? (
+              <AnimatedNumber
+                value={attentionCount}
+                className="font-mono text-kpi text-ink tabular-nums tracking-tight"
+              />
+            ) : (
+              <span className="font-mono text-kpi text-ink-subtle tabular-nums">—</span>
+            )}
+            {criticalCount !== null && criticalCount > 0 && (
+              <span className="font-label text-label-sm text-danger tabular-nums whitespace-nowrap">
+                {criticalCount.toLocaleString('en-IN')} critical
+              </span>
+            )}
+          </div>
+          <span className="font-body text-body-sm text-ink-muted tabular-nums">{attentionSubline}</span>
         </div>
       </section>
 
-      {/* Urgent Actions Ledger */}
-      <section aria-label="Urgent Actions Today" className="animate-stagger-2 flex flex-col gap-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-display text-section-title text-ink">Urgent Actions Today</h2>
-            <div className="inline-flex items-center rounded-md bg-rail/80 p-0.5 border border-line">
-              <button
-                type="button"
-                onClick={() => setUrgentTab('all')}
-                className={`px-2.5 py-1 rounded-sm font-label text-label-sm border whitespace-nowrap transition-all cursor-pointer ${
-                  urgentTab === 'all'
-                    ? 'bg-surface text-ink border-line shadow-[0_1px_2px_rgba(20,20,23,0.06)] font-semibold'
-                    : 'text-ink-muted hover:text-ink border-transparent'
-                }`}
-              >
-                All ({urgentRows.allCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setUrgentTab('stockout')}
-                className={`px-2.5 py-1 rounded-sm font-label text-label-sm border whitespace-nowrap transition-all cursor-pointer ${
-                  urgentTab === 'stockout'
-                    ? 'bg-surface text-ink border-line shadow-[0_1px_2px_rgba(20,20,23,0.06)] font-semibold'
-                    : 'text-ink-muted hover:text-ink border-transparent'
-                }`}
-              >
-                Stockouts ({urgentRows.stockoutCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setUrgentTab('cost_hike')}
-                className={`px-2.5 py-1 rounded-sm font-label text-label-sm border whitespace-nowrap transition-all cursor-pointer ${
-                  urgentTab === 'cost_hike'
-                    ? 'bg-surface text-ink border-line shadow-[0_1px_2px_rgba(20,20,23,0.06)] font-semibold'
-                    : 'text-ink-muted hover:text-ink border-transparent'
-                }`}
-              >
-                Cost Hikes ({urgentRows.hikeCount})
-              </button>
+      {/* Main Asymmetric Focal Grid: Urgent Top 5 Stock Runway (8 cols) + Next Action & Risk (4 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left 8 Cols: Urgent Top 5 — Stock Runway */}
+        <section className="lg:col-span-8 bg-surface border border-line rounded-lg overflow-hidden flex flex-col min-w-0">
+          <header className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+                Urgent Top 5 — Stock Runway
+              </h2>
+              <p className="font-body text-body-sm text-ink-muted">
+                {leadTimeDays
+                  ? `Days of cover remaining vs. ${leadTimeDays}-day supplier lead time marker (vertical line).`
+                  : 'Days of cover remaining based on the latest risk and forecast run.'}
+              </p>
             </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <span
-                className="material-symbols-outlined text-[16px] text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
+            {urgentData.totalCount > 0 && (
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="font-label text-label-md text-ink hover:text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                search
+                <span>View all {urgentData.totalCount.toLocaleString('en-IN')}</span>
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  arrow_forward
+                </span>
+              </button>
+            )}
+          </header>
+
+          {urgentData.rows.length === 0 ? (
+            <div className="px-5 py-10 flex flex-col items-center text-center gap-2.5">
+              <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
+                {risk || reorder ? 'check_circle' : 'assessment'}
               </span>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search SKU or supplier..."
-                aria-label="Search SKU or supplier"
-                className="w-52 pl-8 pr-7 py-1.5 rounded-md border border-line hover:border-line-strong bg-surface font-body text-body-sm text-ink placeholder:text-ink-subtle shadow-[0_1px_2px_rgba(20,20,23,0.03)] focus:border-ink focus:ring-1 focus:ring-ink focus:outline-none transition-colors"
-              />
-              {searchQuery && (
+              <div className="font-label text-label-md text-ink">
+                {risk || reorder
+                  ? 'No urgent stockout or reorder items found'
+                  : 'Risk and reorder analysis has not been run yet'}
+              </div>
+              <p className="font-body text-body-sm text-ink-muted max-w-md">
+                {risk || reorder
+                  ? 'All evaluated products are within safe cover levels in the latest run.'
+                  : 'Run inventory risk and reorder analysis to populate Stock Runway priorities.'}
+              </p>
+              {!risk && !reorder && (
                 <button
                   type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink transition-colors cursor-pointer"
+                  disabled={isRunningRisk}
+                  onClick={() => void handleRunRiskAndReorder()}
+                  className="btn-tactile mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                    close
-                  </span>
+                  {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => navigate('recommendations')}
-              className="font-label text-label-md text-ink hover:text-accent transition-colors shrink-0 whitespace-nowrap cursor-pointer"
-            >
-              All actions →
-            </button>
-          </div>
-        </div>
+          ) : (
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[600px] text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-line bg-surface-muted">
+                    <th scope="col" className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                      Product
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-3 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
+                    >
+                      On Hand
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                      {leadTimeDays ? `Runway (${leadTimeDays}d lead)` : 'Runway'}
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                      Status
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-3 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
+                    >
+                      Order Qty
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-5 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
+                    >
+                      Est. Cost
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {urgentData.rows.map((row) => {
+                    const days = row.daysUntilStockout;
+                    const barPct =
+                      days !== null ? Math.max(0, Math.min(100, (days / runwayWindowDays) * 100)) : 0;
+                    const isBelowLead =
+                      days !== null && leadTimeDays !== null && days <= leadTimeDays;
+                    const barColor =
+                      row.statusTone === 'danger' || isBelowLead
+                        ? 'bg-danger'
+                        : row.statusTone === 'warn'
+                          ? 'bg-warn'
+                          : 'bg-accent';
+                    const textColor =
+                      row.statusTone === 'danger'
+                        ? 'text-danger'
+                        : row.statusTone === 'warn'
+                          ? 'text-warn'
+                          : row.statusTone === 'accent'
+                            ? 'text-accent'
+                            : 'text-ink-muted';
 
-        <div className="border border-line rounded-lg overflow-x-auto bg-surface">
-          <table className="w-full text-left border-collapse">
-            <thead className="bg-surface-muted border-b border-line">
-              <tr>
-                <th scope="col" className="px-4 py-3 font-label text-label-sm text-ink-muted">
-                  Product
-                </th>
-                <th scope="col" className="px-4 py-3 font-label text-label-sm text-ink-muted">
-                  Supplier
-                </th>
-                <th scope="col" className="px-4 py-3 font-label text-label-sm text-ink-muted min-w-[120px]">
-                  Status
-                </th>
-                <th scope="col" className="px-4 py-3 font-label text-label-sm text-ink-muted">
-                  Suggested Order
-                </th>
-                <th scope="col" className="px-4 py-3 font-label text-label-sm text-ink-muted text-right min-w-[136px]">
-                  Action
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {urgentRows.rows.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center font-body text-body-sm text-ink-muted">
-                    No matching urgent actions found for &ldquo;{searchQuery}&rdquo;.
-                  </td>
-                </tr>
-              ) : (
-                urgentRows.rows.map((row) => {
-                  const isCostHike = row.status === 'cost_hike';
-                  const isOutOfStock = row.status === 'out_of_stock';
-
-                  return (
-                    <tr key={row.id} className="hover:bg-surface-muted transition-colors">
-                      <td className="px-4 py-4">
-                        <div className="font-label text-label-md text-ink">{row.name}</div>
-                        <div className="font-mono text-mono-sm text-ink-muted mt-0.5">
-                          {row.skuCode} · {row.category}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4">
-                        <div className="font-body text-body-sm text-ink">{row.supplier}</div>
-                        <div className="font-mono text-mono-sm text-ink-muted mt-0.5">{row.leadTimeDays}d lead time</div>
-                      </td>
-                      <td className="px-4 py-4 min-w-[120px]">
-                        {isOutOfStock ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-danger-soft text-danger font-label text-label-sm whitespace-nowrap">
-                            Out of stock
-                          </span>
-                        ) : isCostHike ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-warn-soft text-warn font-label text-label-sm whitespace-nowrap">
-                            +{row.costChangePct ?? 11.5}% Cost
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-warn-soft text-warn font-label text-label-sm whitespace-nowrap">
-                            {row.daysLeftLabel} left
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-4">
-                        {isCostHike ? (
-                          <>
-                            <div className="font-mono text-mono-sm text-ink tabular-nums">
-                              {formatINR(row.previousCost ?? 1300)} → {formatINR(row.unitCost)} · {row.currentStock} left
+                    return (
+                      <tr key={row.productId} className="hover:bg-surface-muted transition-colors">
+                        <td className="px-5 py-3 max-w-[240px]">
+                          <div className="font-label text-label-md text-ink truncate" title={row.productName}>
+                            {row.productName}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
+                          {row.currentStock === null ? (
+                            <span className="text-ink-subtle">—</span>
+                          ) : (
+                            <span className={row.currentStock < 0 ? 'text-danger font-semibold' : 'text-ink'}>
+                              {row.currentStock.toLocaleString('en-IN')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <div
+                              className="w-24 h-2 bg-rail rounded-[2px] relative shrink-0"
+                              title={
+                                days !== null
+                                  ? `${days.toFixed(1).replace(/\.0$/, '')} days cover${leadTimeDays ? ` vs ${leadTimeDays}-day lead time` : ''}`
+                                  : 'Days of cover unavailable'
+                              }
+                            >
+                              {days !== null && barPct > 0 && (
+                                <div className={`h-full rounded-[2px] ${barColor}`} style={{ width: `${barPct}%` }} />
+                              )}
+                              {leadMarkerPct !== null && (
+                                <div
+                                  className="absolute -top-0.5 -bottom-0.5 w-[1.5px] bg-ink"
+                                  style={{ left: `${leadMarkerPct}%` }}
+                                />
+                              )}
                             </div>
-                            <div className="font-body text-label-sm text-ink-muted mt-0.5">
-                              Margin: {row.marginBeforePct ?? 18}% → {row.marginAfterPct ?? 11}%
-                            </div>
-                          </>
-                        ) : (
-                          <span className="font-mono text-mono-sm text-ink tabular-nums">
-                            {row.currentStock} left · {row.recommendedQty} units ({formatINR(row.estOrderValue)})
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-4 text-right min-w-[136px]">
-                        {isCostHike ? (
-                          <button
-                            type="button"
-                            onClick={() => openSkuDrawer(row.id, row.recommendedQty)}
-                            className={`inline-flex items-center justify-center min-w-[112px] px-3.5 py-1.5 rounded-md font-label text-label-md transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
-                              row.costReviewed
-                                ? 'bg-accent text-surface border border-accent'
-                                : 'bg-surface text-ink border border-line-strong hover:bg-canvas'
-                            }`}
-                          >
-                            {row.costReviewed ? 'Reviewed ✓' : 'Review Cost'}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openSkuDrawer(row.id, row.recommendedQty)}
-                            className={`inline-flex items-center justify-center min-w-[112px] px-3.5 py-1.5 rounded-md font-label text-label-md transition-all shrink-0 whitespace-nowrap cursor-pointer ${
-                              row.queuedPo ? 'bg-accent text-surface' : 'bg-ink text-surface hover:opacity-90'
-                            }`}
-                          >
-                            {row.queuedPo ? 'PO Queued ✓' : 'Create PO'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Demo Analytics Split (unchanged) */}
-      <div className="animate-stagger-3 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <article className="editorial-card lg:col-span-7 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-5 h-full">
-          <header className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="font-display text-section-title text-ink">Sales, Purchase &amp; 2-Month Outlook</h2>
-              <p className="font-body text-body-sm text-ink-muted mt-0.5">LED Bulb 9W &amp; fans driving +18% growth</p>
+                            <span className={`font-mono text-[12px] tabular-nums ${days !== null ? textColor : 'text-ink-subtle'}`}>
+                              {days !== null ? `${Math.round(days)}d` : '—'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <span className={`font-label text-label-sm ${textColor}`}>{row.statusLabel}</span>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono text-mono-sm text-ink font-medium tabular-nums whitespace-nowrap">
+                          {row.orderQty !== null ? row.orderQty.toLocaleString('en-IN') : '—'}
+                        </td>
+                        <td className="px-5 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
+                          {row.estCost !== null ? (
+                            <span className="text-ink" title={formatExactINR(row.estCost)}>
+                              {formatExactINR(row.estCost)}
+                            </span>
+                          ) : row.hasMissingRate ? (
+                            <span className="text-ink-subtle font-body text-[12px]">No rate</span>
+                          ) : (
+                            <span className="text-ink-subtle">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
+          )}
+        </section>
+
+        {/* Right 4 Cols: Next Recommended Action & Inventory Capital & Risk */}
+        <div className="lg:col-span-4 flex flex-col gap-6 min-w-0">
+          {/* Next Recommended Action */}
+          <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
+              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+                {reorder
+                  ? reorder.products_requiring_reorder > 0
+                    ? 'Review Draft Reorder Plan'
+                    : 'Stock Levels Covered'
+                  : 'Generate Reorder Plan'}
+              </h2>
+              <p className="font-body text-body-sm text-ink-muted">
+                {reorder ? (
+                  reorder.products_requiring_reorder > 0 ? (
+                    <>
+                      {reorder.products_requiring_reorder.toLocaleString('en-IN')} products need replenishment totaling{' '}
+                      {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
+                      {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}). Reviewing drafts does
+                      not place supplier orders.
+                    </>
+                  ) : (
+                    'No products currently fall below their calculated reorder point in this analysis run.'
+                  )
+                ) : (
+                  'Run the risk and reorder engine to compute safety stock, reorder points, and draft order quantities.'
+                )}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {reorder ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('recommendations')}
+                  className="btn-tactile w-full inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+                >
+                  <span className="truncate">
+                    {reorder.products_requiring_reorder > 0
+                      ? `Open Recommendations (${formatCompactINR(reorder.estimated_total_purchase_cost, '—')})`
+                      : 'Open Recommendations'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isRunningRisk}
+                  onClick={() => void handleRunRiskAndReorder()}
+                  className="btn-tactile w-full inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('advisor')}
+                className="btn-tactile w-full inline-flex items-center justify-center px-4 py-2 rounded-md bg-surface text-ink border border-line hover:bg-surface-muted font-label text-label-md transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Ask Stock Advisor
+              </button>
+            </div>
+          </section>
+
+          {/* Inventory Capital & Risk */}
+          <section className="bg-surface border border-line rounded-lg divide-y divide-line">
+            <header className="px-5 py-4 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-section-title text-ink whitespace-nowrap truncate">
+                  Inventory Capital &amp; Risk
+                </h2>
+                <span
+                  className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0"
+                  title={formatExactINR(summary.total_stock_value)}
+                >
+                  {formatCompactINR(summary.total_stock_value, '—')}
+                </span>
+              </div>
+
+              {hasCapitalBar ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="w-full h-2 rounded-[2px] overflow-hidden flex bg-rail">
+                    <div
+                      className="h-full bg-warn"
+                      style={{ width: `${excessBarPct}%` }}
+                      title={`Excess stock value: ${formatExactINR(excessValue)} (${excessBarPct}%)`}
+                    />
+                    <div
+                      className="h-full bg-accent"
+                      style={{ width: `${remainingBarPct}%` }}
+                      title={`Remaining stock value: ${formatExactINR(remainingStockValue)} (${remainingBarPct}%)`}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 font-body text-[12px] text-ink-muted tabular-nums">
+                    <span>Excess: {formatCompactINR(excessValue, '—')}</span>
+                    <span>Other stock: {formatCompactINR(remainingStockValue, '—')}</span>
+                  </div>
+                </div>
+              ) : (
+                <p className="font-body text-body-sm text-ink-muted">
+                  Run risk analysis to view excess stock capital and risk counts.
+                </p>
+              )}
+            </header>
+
+            <div className="px-5 py-3.5 flex flex-col gap-0.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-label text-label-md text-ink">Critical stockout risk</span>
+                <span className={`font-mono text-label-sm tabular-nums shrink-0 ${risk && risk.critical_stockout_products > 0 ? 'text-danger' : 'text-ink-subtle'}`}>
+                  {risk ? `${risk.critical_stockout_products.toLocaleString('en-IN')} SKUs` : '—'}
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-ink-muted">
+                {risk
+                  ? `${risk.critical_cover_or_zero_products.toLocaleString('en-IN')} at zero or low cover · ${risk.high_risk_products.toLocaleString('en-IN')} high risk.`
+                  : 'Available after risk analysis.'}
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 flex flex-col gap-0.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-label text-label-md text-ink">Missing purchase rates</span>
+                <span className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0">
+                  {reorder ? `${reorder.unpriced_reorder_items_count.toLocaleString('en-IN')} SKUs` : '—'}
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-ink-muted">
+                {reorder
+                  ? 'Items in the reorder queue without a recent supplier rate.'
+                  : 'Available after reorder analysis.'}
+              </p>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Supporting Chart: Sales Revenue & Purchase Value Trend */}
+      <section className="bg-surface border border-line rounded-lg p-5 sm:p-6 flex flex-col gap-4 relative">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+                Sales Revenue &amp; Purchase Value Trend
+              </h2>
+              {summary.sales_growth_pct !== null && (
+                <span
+                  className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
+                    summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
+                  }`}
+                >
+                  {summary.sales_growth_pct >= 0 ? '+' : ''}
+                  {summary.sales_growth_pct.toFixed(1)}% vs prior period
+                </span>
+              )}
+            </div>
+            <p className="font-body text-body-sm text-ink-muted">
+              {avgMonthlySales !== null && peakPoint
+                ? `Sales averaged ${formatCompactINR(avgMonthlySales, '—')}/month, peaking in ${peakPoint.label} at ${formatCompactINR(peakPoint.sales_value, '—')}.`
+                : 'Monthly sales and purchase totals from your processed uploads.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 shrink-0">
+            <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
+              <span className="w-3 h-0.5 bg-accent inline-block" />
+              <span>Sales (₹)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+              <span className="w-3 h-0.5 border-t-2 border-dashed border-ink-subtle inline-block" />
+              <span>Purchases (₹)</span>
+            </span>
             <button
               type="button"
               onClick={() => navigate('insights')}
-              className="font-label text-label-sm text-ink-muted hover:text-accent transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+              className="font-label text-label-md text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
             >
-              Explore why →
+              <span>Full insights</span>
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                arrow_forward
+              </span>
             </button>
-          </header>
-          <div className="flex items-center justify-between gap-3 text-label-sm font-label text-ink-muted">
-            <div className="flex items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <span className="w-2 h-2 rounded-full bg-ink shrink-0" />
-                <span>Sales</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-                <span>Purchase</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <span className="w-3.5 border-t-2 border-dashed border-ink shrink-0" />
-                <span>Outlook</span>
-              </span>
-            </div>
-            <span className="font-mono text-mono-sm text-ink-muted shrink-0">Jun: 1,780 · Aug* Est: 1,960</span>
           </div>
-          <div className="w-full">
-            {(() => {
-              const outlookPoints = [
-                { month: 'Jan', cx: 56, salesY: 124, purchY: 102, salesUnits: '580', purchUnits: '860', forecast: false },
-                { month: 'Feb', cx: 144, salesY: 104, purchY: 122, salesUnits: '840', purchUnits: '610', forecast: false },
-                { month: 'Mar', cx: 232, salesY: 78, purchY: 108, salesUnits: '1,180', purchUnits: '790', forecast: false },
-                { month: 'Apr', cx: 318, salesY: 112, purchY: 134, salesUnits: '740', purchUnits: '450', forecast: false },
-                { month: 'Jun', cx: 400, salesY: 34, purchY: 76, salesUnits: '1,780', purchUnits: '1,210', forecast: false },
-                { month: 'Jul*', cx: 484, salesY: 26, purchY: null, salesUnits: '1,880', purchUnits: null, forecast: true },
-                { month: 'Aug*', cx: 556, salesY: 20, purchY: null, salesUnits: '1,960', purchUnits: null, forecast: true },
-              ];
-              return (
-                <svg viewBox="0 0 584 204" className="w-full h-auto overflow-visible" role="img" aria-label="Sales, Purchase and 2-Month Demand Outlook chart">
-                  <rect x="400" y="16" width="168" height="156" rx="4" fill="#0F766E" fillOpacity="0.06" />
-                  <g className="font-mono text-[11px]" fill="#52525B">
-                    <line x1="46" y1="20" x2="568" y2="20" stroke="#ECEAE4" strokeWidth="1" />
-                    <text x="38" y="24" textAnchor="end">2,000</text>
-                    <line x1="46" y1="96" x2="568" y2="96" stroke="#ECEAE4" strokeWidth="1" />
-                    <text x="38" y="100" textAnchor="end">1,000</text>
-                    <line x1="46" y1="172" x2="568" y2="172" stroke="#D5D2CB" strokeWidth="1" />
-                    <text x="38" y="176" textAnchor="end">0</text>
-                  </g>
-                  <path d="M 56 106 C 100 114, 118 126, 144 126 C 176 126, 198 112, 232 112 C 266 112, 286 138, 318 138 C 350 138, 372 92, 400 80" fill="none" stroke="#0F766E" strokeWidth="2.25" />
-                  <path d="M 56 128 C 100 114, 118 108, 144 108 C 176 108, 198 82, 232 82 C 266 82, 286 116, 318 116 C 350 116, 372 64, 400 38" fill="none" stroke="#141417" strokeWidth="2.5" />
-                  <path d="M 400 38 C 440 34, 460 32, 484 30 C 512 28, 534 26, 556 24" fill="none" stroke="#141417" strokeWidth="2.5" strokeDasharray="6 4" />
-                  {outlookPoints.map((pt, idx) => (
-                    <g key={pt.month}>
-                      <text x={pt.cx} y="192" textAnchor="middle" className="font-mono text-[11px]" fill={hoveredOutlookIdx === idx || pt.forecast ? '#141417' : '#52525B'}>
-                        {pt.month}
-                      </text>
-                    </g>
-                  ))}
-                </svg>
-              );
-            })()}
-          </div>
-        </article>
+        </header>
 
-        <article className="editorial-card lg:col-span-5 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-5 h-full">
-          <header className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="font-display text-section-title text-ink">Stock Health</h2>
-              <p className="font-body text-body-sm text-ink-muted mt-0.5">{formatINR(metrics.deadStockValue)} locked in dead stock</p>
-            </div>
-            <button type="button" onClick={() => navigate('recommendations')} className="font-label text-label-sm text-ink-muted hover:text-accent cursor-pointer">
-              View SKUs →
-            </button>
-          </header>
-          <div className="flex flex-col sm:flex-row items-center gap-5 py-1">
-            <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90" role="img" aria-label={`Stock health across ${stockHealth.total} SKUs`}>
-                <circle cx="60" cy="60" r="46" fill="none" stroke="#F2F0EC" strokeWidth="14" />
-                {stockHealth.arcs.map((arc) => (
-                  <circle
-                    key={arc.label}
-                    cx="60"
-                    cy="60"
-                    r="46"
-                    fill="none"
-                    stroke={arc.colorHex}
-                    strokeWidth={hoveredHealthLabel === arc.label ? 16 : 14}
-                    strokeDasharray={`${Math.max(arc.len - 2, 0).toFixed(1)} 289`}
-                    strokeDashoffset={arc.offset.toFixed(1)}
-                    onMouseEnter={() => setHoveredHealthLabel(arc.label)}
-                    onMouseLeave={() => setHoveredHealthLabel(null)}
-                  />
-                ))}
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-2">
-                <span className="font-mono text-section-title text-ink font-semibold tabular-nums">{stockHealth.total}</span>
-                <span className="font-body text-[11px] font-medium text-ink-muted leading-tight">Total SKUs</span>
-              </div>
-            </div>
-            <ul className="flex-1 w-full flex flex-col gap-1.5">
-              {stockHealth.items.map((item) => {
-                const pct = stockHealth.total > 0 ? Math.round((item.count / stockHealth.total) * 100) : 0;
+        {trendPoints.length === 0 ? (
+          <div className="py-12 flex flex-col items-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted">
+            <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
+              show_chart
+            </span>
+            <div className="font-label text-label-md text-ink">No monthly trend data yet</div>
+            <p className="font-body text-body-sm text-ink-muted max-w-sm">
+              Upload sales and purchase history to display monthly revenue and procurement trends.
+            </p>
+          </div>
+        ) : (
+          <div className="w-full pt-1 overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              className="w-full min-w-[560px] h-56 overflow-visible"
+              role="img"
+              aria-label="Monthly sales revenue and purchase value trend"
+            >
+              {[1, 0.66, 0.33, 0].map((ratio) => {
+                const y = Math.round(padBottom - ratio * plotH);
+                const labelVal = formatAxisINR(trendScaleMax * ratio);
                 return (
-                  <li key={item.label} className="flex items-center justify-between gap-2 px-2 py-1 rounded-md text-body-sm">
-                    <span className="inline-flex items-center gap-2 text-ink font-medium shrink-0">
-                      <span className={`w-2.5 h-2.5 rounded-sm ${item.dotClass} shrink-0`} />
-                      <span>{item.label}</span>
-                    </span>
-                    <span className="font-mono text-mono-sm text-ink tabular-nums shrink-0">
-                      <span className="text-ink-muted">{pct}%</span> · <span className="font-semibold">{item.count}</span>
-                    </span>
-                  </li>
+                  <g key={ratio}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={svgW - padRight}
+                      y2={y}
+                      stroke={ratio === 0 ? '#CFCBC3' : '#E6E4DF'}
+                      strokeDasharray={ratio === 0 ? undefined : '3 3'}
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={padLeft - 10}
+                      y={y + 4}
+                      textAnchor="end"
+                      fill="#71717A"
+                      fontSize="11"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {labelVal}
+                    </text>
+                  </g>
                 );
               })}
-            </ul>
-          </div>
-        </article>
-      </div>
 
-      {/* Bottom Split */}
-      <div className="animate-stagger-4 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <article className="editorial-card lg:col-span-6 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-4 h-full">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-section-title text-ink">Top Categories by Stock Value</h2>
-            <span className="font-mono text-mono-sm text-ink font-semibold tabular-nums shrink-0">
-              {formatINR(metrics.totalStockValue)}
-            </span>
-          </header>
-          <div className="flex flex-col gap-2.5 py-1">
-            {topCategories.map((cat, idx) => (
-              <div
-                key={cat.name}
-                onMouseEnter={() => setHoveredCategoryName(cat.name)}
-                onMouseLeave={() => setHoveredCategoryName(null)}
-                className={`flex flex-col gap-1.5 px-2 py-1.5 -mx-2 rounded-md ${hoveredCategoryName === cat.name ? 'bg-surface-muted' : ''}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-body text-body-sm text-ink font-medium truncate">{cat.name}</span>
-                  <span className="font-mono text-mono-sm text-ink font-semibold tabular-nums">{formatINR(cat.value)}</span>
-                </div>
-                <div className="h-2 rounded-full bg-rail overflow-hidden">
-                  <div className={`h-full rounded-full ${idx === 0 ? 'bg-ink' : idx === 1 ? 'bg-accent' : 'bg-ink/75'}`} style={{ width: `${cat.widthPct}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </article>
+              {salesAreaPolygon && (
+                <polygon points={salesAreaPolygon} fill="#F0FDFA" fillOpacity="0.9" />
+              )}
 
-        <article className="editorial-card lg:col-span-6 border border-line rounded-lg p-6 bg-surface flex flex-col justify-between gap-4 h-full">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-section-title text-ink">Recent Activity</h2>
-            <button
-              type="button"
-              onClick={() => setShowAllActivities((prev) => !prev)}
-              className="font-label text-label-sm text-ink-muted hover:text-ink shrink-0 cursor-pointer"
-            >
-              {showAllActivities ? 'Show less' : 'View all →'}
-            </button>
-          </header>
-          <ul className="divide-y divide-line flex-1 flex flex-col justify-center">
-            {(showAllActivities ? activities : activities.slice(0, 4)).map((act) => (
-              <li key={act.id} className="py-2.5 flex items-center justify-between gap-3">
-                <span className="font-body text-body-sm text-ink">{act.description}</span>
-                <span className="font-mono text-mono-sm text-ink-muted shrink-0">{act.timestamp}</span>
-              </li>
-            ))}
-          </ul>
-        </article>
-      </div>
+              {trendPoints.length >= 2 && (
+                <>
+                  <polyline
+                    points={purchPolyline}
+                    fill="none"
+                    stroke="#71717A"
+                    strokeWidth="1.75"
+                    strokeDasharray="5 4"
+                    strokeLinejoin="round"
+                  />
+                  <polyline
+                    points={salesPolyline}
+                    fill="none"
+                    stroke="#0F766E"
+                    strokeWidth="2.25"
+                    strokeLinejoin="round"
+                  />
+                </>
+              )}
+
+              {trendPoints.map((pt, idx) => {
+                const isPeak = peakPoint && pt.month === peakPoint.month;
+                const isHovered = hoveredTrendIdx === idx;
+                return (
+                  <g key={pt.month}>
+                    {isHovered && (
+                      <line
+                        x1={pt.x}
+                        y1={padTop}
+                        x2={pt.x}
+                        y2={padBottom}
+                        stroke="#CFCBC3"
+                        strokeDasharray="3 3"
+                        strokeWidth="1"
+                      />
+                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.salesY}
+                      r={isPeak || isHovered ? 4.5 : 3.5}
+                      fill={isPeak ? '#0F766E' : '#FFFFFF'}
+                      stroke="#0F766E"
+                      strokeWidth="2"
+                    />
+                    <circle
+                      cx={pt.x}
+                      cy={pt.purchY}
+                      r={isHovered ? 3.5 : 2.5}
+                      fill={isHovered ? '#71717A' : '#FFFFFF'}
+                      stroke="#71717A"
+                      strokeWidth="1.5"
+                    />
+                    {(isPeak || trendPoints.length <= 8) && (
+                      <text
+                        x={pt.x}
+                        y={Math.max(14, pt.salesY - 12)}
+                        textAnchor="middle"
+                        fill={isPeak ? '#0F766E' : '#52525B'}
+                        fontSize={isPeak ? '11.5' : '10.5'}
+                        fontWeight={isPeak ? '600' : '400'}
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {isPeak ? `Peak ${formatCompactINR(pt.sales_value, '')}` : formatCompactINR(pt.sales_value, '')}
+                      </text>
+                    )}
+                    <text
+                      x={pt.x}
+                      y={204}
+                      textAnchor="middle"
+                      fill={isPeak || isHovered ? '#141417' : '#71717A'}
+                      fontSize="11.5"
+                      fontWeight={isPeak || isHovered ? '600' : '400'}
+                      fontFamily="Public Sans, sans-serif"
+                    >
+                      {trendPoints.length > 8 ? pt.short_label : pt.label}
+                    </text>
+                    <rect
+                      x={pt.x - hitWidth / 2}
+                      y={padTop - 8}
+                      width={hitWidth}
+                      height={padBottom - padTop + 16}
+                      fill="transparent"
+                      className="cursor-pointer"
+                      onMouseEnter={(e) => {
+                        setHoveredTrendIdx(idx);
+                        setChartTooltip({
+                          title: pt.label,
+                          subtitle: isPeak ? 'Peak month' : undefined,
+                          x: e.clientX,
+                          y: e.clientY,
+                          rows: [
+                            {
+                              label: 'Sales',
+                              value: formatExactINR(pt.sales_value, '—'),
+                              dotColor: '#0F766E',
+                              highlight: true,
+                            },
+                            {
+                              label: 'Purchases',
+                              value: formatExactINR(pt.purchase_value, '—'),
+                              dotColor: '#71717A',
+                            },
+                            {
+                              label: 'Units sold',
+                              value: pt.sales_quantity.toLocaleString('en-IN'),
+                            },
+                          ],
+                        });
+                      }}
+                      onMouseMove={(e) => {
+                        setChartTooltip((prev) =>
+                          prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                        );
+                      }}
+                      onMouseLeave={() => {
+                        setHoveredTrendIdx(null);
+                        setChartTooltip(null);
+                      }}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        )}
+      </section>
 
       <ChartTooltip data={chartTooltip} />
-    </>
+    </div>
   );
 };

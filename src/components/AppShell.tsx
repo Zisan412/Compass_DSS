@@ -61,9 +61,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         data-collapsed={sidebarCollapsed ? 'true' : undefined}
         className={`w-full ${
           sidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[232px]'
-        } shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:min-h-screen lg:fixed lg:top-0 lg:bottom-0 lg:left-0 lg:z-20 transition-[width] duration-200`}
+        } shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:h-screen lg:fixed lg:top-0 lg:bottom-0 lg:left-0 lg:z-20 transition-[width] duration-200`}
       >
-        <div id="sidebar-top" className={`${sidebarCollapsed ? 'p-3' : 'p-5'} flex flex-col gap-7`}>
+        <div id="sidebar-top" className={`${sidebarCollapsed ? 'p-3' : 'p-5'} flex flex-col gap-7 lg:flex-1 lg:min-h-0 lg:overflow-y-auto`}>
           {/* Brand + Collapse Toggle */}
           <div
             id="sidebar-brand-row"
@@ -288,8 +288,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           id="app-container"
           key={route}
           className={`animate-page-enter ${
-            sidebarCollapsed ? 'max-w-[1220px]' : 'max-w-[1080px]'
-          } mx-auto px-6 lg:px-10 py-8 flex flex-col gap-8`}
+            sidebarCollapsed ? 'max-w-[1320px]' : 'max-w-[1216px]'
+          } mx-auto px-5 sm:px-6 lg:px-8 py-6 lg:py-7 flex flex-col gap-6`}
         >
           {children}
         </div>
