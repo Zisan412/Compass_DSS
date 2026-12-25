@@ -571,6 +571,7 @@ export function getExcessStockApi(params?: {
   category?: string;
   sort?: string;
   limit?: number;
+  offset?: number;
 }): Promise<{ has_risk_analysis: boolean; analysis_id?: number; total: number; results: ExcessStockItem[] }> {
   const sp = new URLSearchParams();
   if (params?.analysis_id) sp.set('analysis_id', String(params.analysis_id));
@@ -578,6 +579,7 @@ export function getExcessStockApi(params?: {
   if (params?.category) sp.set('category', params.category);
   if (params?.sort) sp.set('sort', params.sort);
   if (params?.limit) sp.set('limit', String(params.limit));
+  if (params?.offset) sp.set('offset', String(params.offset));
   const q = sp.toString();
   return apiRequest(`/api/analytics/risks/excess/${q ? `?${q}` : ''}`, { method: 'GET', auth: true });
 }
@@ -587,12 +589,14 @@ export function getSlowMovingApi(params?: {
   search?: string;
   category?: string;
   limit?: number;
+  offset?: number;
 }): Promise<{ has_risk_analysis: boolean; analysis_id?: number; total: number; results: SlowDeadStockItem[] }> {
   const sp = new URLSearchParams();
   if (params?.analysis_id) sp.set('analysis_id', String(params.analysis_id));
   if (params?.search) sp.set('search', params.search);
   if (params?.category) sp.set('category', params.category);
   if (params?.limit) sp.set('limit', String(params.limit));
+  if (params?.offset) sp.set('offset', String(params.offset));
   const q = sp.toString();
   return apiRequest(`/api/analytics/risks/slow-moving/${q ? `?${q}` : ''}`, { method: 'GET', auth: true });
 }
@@ -602,6 +606,7 @@ export function getDeadStockApi(params?: {
   search?: string;
   category?: string;
   limit?: number;
+  offset?: number;
 }): Promise<{
   has_risk_analysis: boolean;
   analysis_id?: number;
@@ -614,6 +619,7 @@ export function getDeadStockApi(params?: {
   if (params?.search) sp.set('search', params.search);
   if (params?.category) sp.set('category', params.category);
   if (params?.limit) sp.set('limit', String(params.limit));
+  if (params?.offset) sp.set('offset', String(params.offset));
   const q = sp.toString();
   return apiRequest(`/api/analytics/risks/dead-stock/${q ? `?${q}` : ''}`, { method: 'GET', auth: true });
 }
