@@ -18,7 +18,16 @@ import { getStoredTokens } from '../api/client';
 import { AnimatedNumber } from '../components/AnimatedNumber';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { useCompass } from '../context/CompassContext';
-import { formatAxisINR, formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
+import { formatAxisINR, formatCompactINR, formatQuantity } from '../utils/formatters';
+
+function formatWholeINR(value: number | null | undefined, fallback = '—'): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return fallback;
+  }
+  const rounded = Math.round(value);
+  const sign = rounded < 0 ? '-' : '';
+  return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
+}
 
 interface UrgentRunwayRow {
   productId: number;
@@ -86,6 +95,7 @@ export const HomePage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
+  const [hoveredMovementKey, setHoveredMovementKey] = useState<string | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
 
   const hasProcessedBatches = useMemo(
@@ -443,18 +453,32 @@ export const HomePage: React.FC = () => {
   const leadMarkerPct =
     leadTimeDays && leadTimeDays > 0 ? Math.min(95, (leadTimeDays / runwayWindowDays) * 100) : null;
 
-  // Inventory capital bar (excess value vs remaining stock value — avoids summing overlapping diagnostics)
-  const excessValue = risk?.overlapping_diagnostics.total_excess_value ?? null;
-  const totalStockValue = summary.total_stock_value;
-  const hasCapitalBar =
-    risk !== null && excessValue !== null && totalStockValue > 0 && excessValue >= 0;
-  const excessBarPct = hasCapitalBar
-    ? Math.min(100, Math.round((Math.min(excessValue, totalStockValue) / totalStockValue) * 1000) / 10)
-    : 0;
-  const remainingStockValue = hasCapitalBar
-    ? Math.max(0, totalStockValue - Math.min(excessValue, totalStockValue))
-    : 0;
-  const remainingBarPct = hasCapitalBar ? Math.max(0, Math.round((100 - excessBarPct) * 10) / 10) : 0;
+  // Product Movement donut breakdown from existing analytics summary
+  const mov = summary.movement_breakdown;
+  const movementSegments = [
+    { key: 'fast', label: 'Fast', count: mov.FAST_MOVING, color: '#0F766E' },
+    { key: 'medium', label: 'Medium', count: mov.MEDIUM_MOVING, color: '#2DD4BF' },
+    { key: 'slow', label: 'Slow', count: mov.SLOW_MOVING, color: '#B45309' },
+    { key: 'none', label: 'No sales', count: mov.NON_MOVING, color: '#9CA3AF' },
+  ];
+  const movementTotal = movementSegments.reduce((sum, seg) => sum + seg.count, 0);
+  const donutRadius = 52;
+  const donutCircumference = 2 * Math.PI * donutRadius;
+  let donutRunningOffset = 0;
+  const movementArcs = movementSegments.map((seg) => {
+    const sharePct = movementTotal > 0 ? (seg.count / movementTotal) * 100 : 0;
+    const len = movementTotal > 0 ? (seg.count / movementTotal) * donutCircumference : 0;
+    const arc = {
+      ...seg,
+      sharePct,
+      len,
+      offset: donutRunningOffset,
+    };
+    donutRunningOffset -= len;
+    return arc;
+  });
+
+  const totalReorderCount = reorder?.products_requiring_reorder ?? urgentData.totalEligible;
 
   // Grouped Bar Chart: Monthly Sales vs Purchases
   const trends = (analytics.monthly_trends || []).slice(-12);
@@ -574,7 +598,7 @@ export const HomePage: React.FC = () => {
         aria-label="Key business metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_sales_value)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(summary.total_sales_value)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             {summary.sales_months_covered > 0
               ? `Total Sales (${summary.sales_months_covered}M)`
@@ -602,7 +626,7 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_purchase_value)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(summary.total_purchase_value)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             {summary.sales_months_covered > 0
               ? `Total Purchases (${summary.sales_months_covered}M)`
@@ -620,7 +644,7 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_stock_value)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(summary.total_stock_value)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Current Stock Value</span>
           <div className="flex items-baseline justify-between gap-2">
             <AnimatedNumber
@@ -819,13 +843,13 @@ export const HomePage: React.FC = () => {
                             rows: [
                               {
                                 label: 'Sales',
-                                value: formatExactINR(g.sales_value, '—'),
+                                value: formatWholeINR(g.sales_value, '—'),
                                 dotColor: '#0F766E',
                                 highlight: true,
                               },
                               {
                                 label: 'Purchases',
-                                value: formatExactINR(g.purchase_value, '—'),
+                                value: formatWholeINR(g.purchase_value, '—'),
                                 dotColor: '#9CA3AF',
                               },
                               {
@@ -891,7 +915,7 @@ export const HomePage: React.FC = () => {
                         rows: [
                           {
                             label: 'Sales value',
-                            value: formatExactINR(product.sales_value, '—'),
+                            value: formatWholeINR(product.sales_value, '—'),
                             dotColor: '#0F766E',
                             highlight: true,
                           },
@@ -948,13 +972,13 @@ export const HomePage: React.FC = () => {
               {leadTimeDays ? ` vs. ${leadTimeDays}-day supplier lead time marker (vertical line).` : '.'}
             </p>
           </div>
-          {urgentData.totalEligible > 0 && (
+          {totalReorderCount > 0 && (
             <button
               type="button"
               onClick={() => navigate('recommendations')}
               className="font-label text-label-md text-ink hover:text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>View all {urgentData.totalEligible.toLocaleString('en-IN')}</span>
+              <span>View all {totalReorderCount.toLocaleString('en-IN')}</span>
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 arrow_forward
               </span>
@@ -1087,8 +1111,8 @@ export const HomePage: React.FC = () => {
                       </td>
                       <td className="px-5 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
                         {row.estCost !== null ? (
-                          <span className="text-ink" title={formatExactINR(row.estCost)}>
-                            {formatExactINR(row.estCost)}
+                          <span className="text-ink" title={formatWholeINR(row.estCost)}>
+                            {formatWholeINR(row.estCost)}
                           </span>
                         ) : row.hasMissingRate ? (
                           <span className="text-ink-subtle font-body text-[12px]">No rate</span>
@@ -1105,10 +1129,10 @@ export const HomePage: React.FC = () => {
         )}
       </section>
 
-      {/* 5. Next Action & Inventory Capital Side by Side */}
+      {/* 5. Next Recommended Action & Product Movement Donut Side by Side (Equal Height) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Next Recommended Action */}
-        <section className="bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-5">
+        <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-5">
           <div className="flex flex-col gap-1.5">
             <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
             <h2 className="font-display text-section-title text-ink whitespace-nowrap">
@@ -1124,7 +1148,7 @@ export const HomePage: React.FC = () => {
                   <>
                     {reorder.products_requiring_reorder.toLocaleString('en-IN')} products need replenishment totaling{' '}
                     {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
-                    {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}). Reviewing drafts does
+                    {formatWholeINR(reorder.estimated_total_purchase_cost, 'Unavailable')}). Reviewing drafts does
                     not place supplier orders.
                   </>
                 ) : (
@@ -1134,6 +1158,15 @@ export const HomePage: React.FC = () => {
                 'Run the risk and reorder engine to compute safety stock, reorder points, and draft order quantities.'
               )}
             </p>
+            {negativeStockCount > 0 && (
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="self-start pt-1 font-body text-[12px] text-ink-muted hover:text-ink hover:underline transition-colors cursor-pointer"
+              >
+                {negativeStockCount.toLocaleString('en-IN')} stock entries need checking
+              </button>
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2.5">
@@ -1145,7 +1178,7 @@ export const HomePage: React.FC = () => {
               >
                 <span className="truncate">
                   {reorder.products_requiring_reorder > 0
-                    ? `Open Recommendations (${formatCompactINR(reorder.estimated_total_purchase_cost, '—')})`
+                    ? `Open Recommendations (${formatWholeINR(reorder.estimated_total_purchase_cost, '—')})`
                     : 'Open Recommendations'}
                 </span>
               </button>
@@ -1169,90 +1202,135 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
 
-        {/* Inventory Capital & Risk */}
-        <section className="bg-surface border border-line rounded-lg divide-y divide-line flex flex-col justify-between">
-          <div className="px-5 py-4 flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
-                Inventory Capital &amp; Risk
-              </h2>
-              <span
-                className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0"
-                title={formatExactINR(summary.total_stock_value)}
-              >
-                {formatCompactINR(summary.total_stock_value, '—')}
+        {/* Product Movement Donut */}
+        <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-display text-section-title text-ink whitespace-nowrap">Product Movement</h2>
+            <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">Sales velocity</span>
+          </div>
+
+          {movementTotal === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+              <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
+                donut_large
               </span>
-            </div>
-
-            {hasCapitalBar ? (
-              <div className="flex flex-col gap-1.5">
-                <div className="w-full h-2 rounded-[2px] overflow-hidden flex bg-rail">
-                  <div
-                    className="h-full bg-warn"
-                    style={{ width: `${excessBarPct}%` }}
-                    title={`Excess stock value: ${formatExactINR(excessValue)} (${excessBarPct}%)`}
-                  />
-                  <div
-                    className="h-full bg-accent"
-                    style={{ width: `${remainingBarPct}%` }}
-                    title={`Other stock value: ${formatExactINR(remainingStockValue)} (${remainingBarPct}%)`}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2 font-body text-[12px] text-ink-muted tabular-nums">
-                  <span>Excess: {formatCompactINR(excessValue, '—')}</span>
-                  <span>Other stock: {formatCompactINR(remainingStockValue, '—')}</span>
-                </div>
-              </div>
-            ) : (
+              <div className="font-label text-label-md text-ink">No movement data yet</div>
               <p className="font-body text-body-sm text-ink-muted">
-                Run risk analysis to view excess stock capital and risk counts.
+                Movement classification appears once products are analyzed.
               </p>
-            )}
-
-            {negativeStockCount > 0 && (
-              <button
-                type="button"
-                onClick={() => navigate('recommendations')}
-                className="self-start font-body text-[12px] text-ink-muted hover:text-ink hover:underline transition-colors cursor-pointer"
-              >
-                {negativeStockCount.toLocaleString('en-IN')} stock entries need checking
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-line">
-            <div className="px-5 py-3.5 flex flex-col gap-0.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-label text-label-sm text-ink">Critical stockout risk</span>
-                <span
-                  className={`font-mono text-label-sm tabular-nums shrink-0 ${
-                    risk && risk.critical_stockout_products > 0 ? 'text-danger' : 'text-ink-subtle'
-                  }`}
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 min-w-0">
+              <div className="relative w-36 h-36 shrink-0">
+                <svg
+                  viewBox="0 0 140 140"
+                  className="w-full h-full -rotate-90"
+                  role="img"
+                  aria-label="Product movement breakdown donut chart"
                 >
-                  {risk ? `${risk.critical_stockout_products.toLocaleString('en-IN')} SKUs` : '—'}
-                </span>
+                  <circle cx="70" cy="70" r={donutRadius} fill="none" stroke="#F2F0EC" strokeWidth="18" />
+                  {movementArcs.map((arc) =>
+                    arc.len > 0 ? (
+                      <circle
+                        key={arc.key}
+                        cx="70"
+                        cy="70"
+                        r={donutRadius}
+                        fill="none"
+                        stroke={arc.color}
+                        strokeWidth={hoveredMovementKey === arc.key ? 20 : 18}
+                        strokeDasharray={`${arc.len} ${donutCircumference}`}
+                        strokeDashoffset={arc.offset}
+                        opacity={hoveredMovementKey === null || hoveredMovementKey === arc.key ? 1 : 0.45}
+                        className="transition-all duration-150 cursor-pointer"
+                        onMouseEnter={(e) => {
+                          setHoveredMovementKey(arc.key);
+                          setChartTooltip({
+                            title: arc.label,
+                            subtitle: `${arc.sharePct.toFixed(1)}% of products`,
+                            x: e.clientX,
+                            y: e.clientY,
+                            rows: [
+                              {
+                                label: 'Products',
+                                value: arc.count.toLocaleString('en-IN'),
+                                dotColor: arc.color,
+                                highlight: true,
+                              },
+                            ],
+                          });
+                        }}
+                        onMouseMove={(e) => {
+                          setChartTooltip((prev) =>
+                            prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                          );
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredMovementKey(null);
+                          setChartTooltip(null);
+                        }}
+                      />
+                    ) : null,
+                  )}
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span className="font-mono text-section-title font-semibold text-ink tabular-nums leading-tight">
+                    {movementTotal.toLocaleString('en-IN')}
+                  </span>
+                  <span className="font-body text-[11.5px] text-ink-muted leading-tight">Total</span>
+                </div>
               </div>
-              <p className="font-body text-[12px] text-ink-muted">
-                {risk
-                  ? `${risk.critical_cover_or_zero_products.toLocaleString('en-IN')} zero/low cover · ${risk.high_risk_products.toLocaleString('en-IN')} high risk.`
-                  : 'Available after risk analysis.'}
-              </p>
-            </div>
 
-            <div className="px-5 py-3.5 flex flex-col gap-0.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-label text-label-sm text-ink">Missing purchase rates</span>
-                <span className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0">
-                  {reorder ? `${reorder.unpriced_reorder_items_count.toLocaleString('en-IN')} SKUs` : '—'}
-                </span>
-              </div>
-              <p className="font-body text-[12px] text-ink-muted">
-                {reorder
-                  ? 'Reorder items without a recent supplier rate.'
-                  : 'Available after reorder analysis.'}
-              </p>
+              <ul className="w-full flex-1 min-w-0 flex flex-col gap-2.5">
+                {movementArcs.map((seg) => (
+                  <li
+                    key={seg.key}
+                    onMouseEnter={(e) => {
+                      setHoveredMovementKey(seg.key);
+                      setChartTooltip({
+                        title: seg.label,
+                        subtitle: `${seg.sharePct.toFixed(1)}% of products`,
+                        x: e.clientX,
+                        y: e.clientY,
+                        rows: [
+                          {
+                            label: 'Products',
+                            value: seg.count.toLocaleString('en-IN'),
+                            dotColor: seg.color,
+                            highlight: true,
+                          },
+                        ],
+                      });
+                    }}
+                    onMouseMove={(e) => {
+                      setChartTooltip((prev) =>
+                        prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                      );
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredMovementKey(null);
+                      setChartTooltip(null);
+                    }}
+                    className={`flex items-center justify-between gap-3 rounded px-1.5 py-0.5 transition-colors cursor-default ${
+                      hoveredMovementKey === seg.key ? 'bg-surface-muted' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: seg.color }}
+                      />
+                      <span className="font-label text-label-sm text-ink truncate">{seg.label}</span>
+                    </span>
+                    <span className="inline-flex items-baseline gap-2 shrink-0 tabular-nums font-mono text-[12px]">
+                      <span className="text-ink font-medium">{seg.count.toLocaleString('en-IN')}</span>
+                      <span className="text-ink-muted w-11 text-right">{seg.sharePct.toFixed(1)}%</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </div>
+          )}
         </section>
       </div>
 
