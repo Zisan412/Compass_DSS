@@ -573,18 +573,57 @@ export const RecommendationsPage: React.FC = () => {
           </div>
         )}
 
-        {(reorderLatest?.warnings?.length || riskLatest?.warnings?.length) ? (
-          <div className="border border-warn/30 rounded-lg bg-warn-soft px-4 py-3 flex flex-col gap-1 font-body text-body-sm text-warn">
-            {(reorderLatest?.warnings || riskLatest?.warnings || []).map((w, idx) => (
-              <div key={idx} className="flex items-start gap-2">
-                <span className="material-symbols-outlined text-[16px] shrink-0 mt-0.5" aria-hidden="true">
+        {(() => {
+          const negativeCount =
+            riskSummary?.negative_stock_products ??
+            reorderItems.filter((r) => r.current_stock !== null && r.current_stock < 0).length;
+          if (negativeCount <= 0) return null;
+          return (
+            <div
+              role="alert"
+              className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex flex-wrap items-center justify-between gap-3 font-body text-body-sm text-danger"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
                   warning
                 </span>
-                <span>{w}</span>
+                <span>
+                  <strong className="font-semibold tabular-nums">
+                    {negativeCount.toLocaleString('en-IN')}{' '}
+                    {negativeCount === 1 ? 'product has' : 'products have'} negative stock
+                  </strong>{' '}
+                  in the latest snapshot. Verify physical counts before confirming orders.
+                </span>
               </div>
-            ))}
-          </div>
-        ) : null}
+              <button
+                type="button"
+                onClick={() => setRealTab('critical_high')}
+                className="font-label text-label-sm text-danger hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Inspect critical risks →
+              </button>
+            </div>
+          );
+        })()}
+
+        {(() => {
+          const warnings = (reorderLatest?.warnings || riskLatest?.warnings || []).filter(
+            (w) => !w.toLowerCase().includes('negative stock'),
+          );
+          if (warnings.length === 0) return null;
+          return (
+            <div className="border border-warn/30 rounded-lg bg-warn-soft px-4 py-3 flex flex-col gap-1 font-body text-body-sm text-warn">
+              {warnings.map((w, idx) => (
+                <div key={idx} className="flex items-start gap-2">
+                  <span className="material-symbols-outlined text-[16px] shrink-0 mt-0.5" aria-hidden="true">
+                    warning
+                  </span>
+                  <span>{w}</span>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {!hasReorder && riskLatest?.has_risk_analysis && (
           <div className="border border-line rounded-lg bg-surface-muted px-4 py-3 flex flex-wrap items-center justify-between gap-3">

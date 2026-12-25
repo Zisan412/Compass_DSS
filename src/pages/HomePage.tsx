@@ -5,11 +5,11 @@ import {
   type ReorderRecommendationItem,
   type RiskLatestResponse,
   type StockoutRiskItem,
-  getCriticalHighRisksApi,
   getLatestAnalyticsApi,
   getLatestReorderRecommendationsApi,
   getLatestRiskSummaryApi,
   getReorderSummaryApi,
+  getStockoutRisksApi,
   runAnalyticsApi,
   runReorderAnalysisApi,
   runRiskAnalysisApi,
@@ -23,11 +23,11 @@ import { formatAxisINR, formatCompactINR, formatExactINR, formatQuantity } from 
 interface UrgentRunwayRow {
   productId: number;
   productName: string;
-  currentStock: number | null;
+  currentStock: number;
   daysUntilStockout: number | null;
   statusLabel: string;
   statusTone: 'danger' | 'warn' | 'muted' | 'accent';
-  orderQty: number | null;
+  orderQty: number;
   estCost: number | null;
   hasMissingRate: boolean;
 }
@@ -78,7 +78,7 @@ export const HomePage: React.FC = () => {
   const [riskSummary, setRiskSummary] = useState<RiskLatestResponse | null>(null);
   const [reorderSummary, setReorderSummary] = useState<ReorderLatestResponse | null>(null);
   const [reorderItems, setReorderItems] = useState<ReorderRecommendationItem[]>([]);
-  const [criticalHighRows, setCriticalHighRows] = useState<StockoutRiskItem[]>([]);
+  const [stockoutRows, setStockoutRows] = useState<StockoutRiskItem[]>([]);
 
   const [loading, setLoading] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
@@ -99,7 +99,7 @@ export const HomePage: React.FC = () => {
       setRiskSummary(null);
       setReorderSummary(null);
       setReorderItems([]);
-      setCriticalHighRows([]);
+      setStockoutRows([]);
       setErrorMessage(null);
       return;
     }
@@ -114,48 +114,29 @@ export const HomePage: React.FC = () => {
         setRiskSummary(null);
         setReorderSummary(null);
         setReorderItems([]);
-        setCriticalHighRows([]);
+        setStockoutRows([]);
         return;
       }
 
-      const [riskSettled, reorderSumSettled, reorderItemsSettled, critSettled] =
+      const [riskSettled, reorderSumSettled, reorderItemsSettled, stockoutSettled] =
         await Promise.allSettled([
           getLatestRiskSummaryApi(latest.analysis_id),
           getReorderSummaryApi(latest.analysis_id),
           getLatestReorderRecommendationsApi({
             analysis_id: latest.analysis_id,
             needs_reorder: true,
-            limit: 40,
+            limit: 1000,
           }),
-          getCriticalHighRisksApi({
+          getStockoutRisksApi({
             analysis_id: latest.analysis_id,
-            limit: 100,
+            limit: 1000,
           }),
         ]);
 
-      if (riskSettled.status === 'fulfilled') {
-        setRiskSummary(riskSettled.value);
-      } else {
-        setRiskSummary(null);
-      }
-
-      if (reorderSumSettled.status === 'fulfilled') {
-        setReorderSummary(reorderSumSettled.value);
-      } else {
-        setReorderSummary(null);
-      }
-
-      if (reorderItemsSettled.status === 'fulfilled') {
-        setReorderItems(reorderItemsSettled.value.results || []);
-      } else {
-        setReorderItems([]);
-      }
-
-      if (critSettled.status === 'fulfilled') {
-        setCriticalHighRows(critSettled.value.results || []);
-      } else {
-        setCriticalHighRows([]);
-      }
+      setRiskSummary(riskSettled.status === 'fulfilled' ? riskSettled.value : null);
+      setReorderSummary(reorderSumSettled.status === 'fulfilled' ? reorderSumSettled.value : null);
+      setReorderItems(reorderItemsSettled.status === 'fulfilled' ? reorderItemsSettled.value.results || [] : []);
+      setStockoutRows(stockoutSettled.status === 'fulfilled' ? stockoutSettled.value.results || [] : []);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to load overview data.');
     } finally {
@@ -204,89 +185,69 @@ export const HomePage: React.FC = () => {
     }
   };
 
-  // Join backend days_until_stockout by product_id onto reorder rows
+  // Map backend days_until_stockout by product_id across all evaluated products
   const stockoutByProductId = useMemo(() => {
     const map = new Map<number, StockoutRiskItem>();
-    criticalHighRows.forEach((row) => map.set(row.product_id, row));
+    stockoutRows.forEach((row) => map.set(row.product_id, row));
     return map;
-  }, [criticalHighRows]);
+  }, [stockoutRows]);
 
+  // Urgent Top 5: strictly reorder items with current_stock >= 0, sorted by days of cover ascending
   const urgentData = useMemo(() => {
-    const hasReorder = Boolean(reorderSummary?.has_reorder_analysis && reorderItems.length > 0);
-    const hasRisk = Boolean(riskSummary?.has_risk_analysis && criticalHighRows.length > 0);
-
-    if (hasReorder) {
-      const sorted = [...reorderItems].sort((a, b) => {
-        const pa = PRIORITY_RANK[a.priority] ?? 9;
-        const pb = PRIORITY_RANK[b.priority] ?? 9;
-        if (pa !== pb) return pa - pb;
-        const da = stockoutByProductId.get(a.product_id)?.days_until_stockout ?? Number.POSITIVE_INFINITY;
-        const db = stockoutByProductId.get(b.product_id)?.days_until_stockout ?? Number.POSITIVE_INFINITY;
-        if (da !== db) return da - db;
-        return (a.current_stock ?? Number.POSITIVE_INFINITY) - (b.current_stock ?? Number.POSITIVE_INFINITY);
-      });
-
-      const rows: UrgentRunwayRow[] = sorted.slice(0, 5).map((item) => {
-        const matchedRisk = stockoutByProductId.get(item.product_id);
-        const pres = getStatusPresentation(item.priority || matchedRisk?.risk_level);
-        return {
-          productId: item.product_id,
-          productName: item.product_name,
-          currentStock: item.current_stock,
-          daysUntilStockout: matchedRisk?.days_until_stockout ?? null,
-          statusLabel: pres.label,
-          statusTone: pres.tone,
-          orderQty: item.suggested_quantity,
-          estCost: item.estimated_cost,
-          hasMissingRate: item.estimated_cost === null,
-        };
-      });
-
-      return {
-        source: 'reorder' as const,
-        rows,
-        totalCount: reorderSummary?.summary?.products_requiring_reorder ?? reorderItems.length,
-      };
+    const hasReorder = Boolean(reorderSummary?.has_reorder_analysis);
+    if (!hasReorder) {
+      return { hasReorder: false, rows: [] as UrgentRunwayRow[], totalEligible: 0 };
     }
 
-    if (hasRisk) {
-      const sorted = [...criticalHighRows].sort((a, b) => {
-        const pa = PRIORITY_RANK[a.risk_level] ?? 9;
-        const pb = PRIORITY_RANK[b.risk_level] ?? 9;
-        if (pa !== pb) return pa - pb;
-        const da = a.days_until_stockout ?? Number.POSITIVE_INFINITY;
-        const db = b.days_until_stockout ?? Number.POSITIVE_INFINITY;
-        return da - db;
-      });
+    const eligible = reorderItems.filter(
+      (item): item is ReorderRecommendationItem & { current_stock: number } =>
+        item.needs_reorder && item.current_stock !== null && item.current_stock >= 0,
+    );
 
-      const rows: UrgentRunwayRow[] = sorted.slice(0, 5).map((item) => {
-        const pres = getStatusPresentation(item.risk_level);
-        return {
-          productId: item.product_id,
-          productName: item.product_name,
-          currentStock: item.current_stock,
-          daysUntilStockout: item.days_until_stockout,
-          statusLabel: pres.label,
-          statusTone: pres.tone,
-          orderQty: null,
-          estCost: null,
-          hasMissingRate: false,
-        };
-      });
+    const sorted = [...eligible].sort((a, b) => {
+      const da = stockoutByProductId.get(a.product_id)?.days_until_stockout;
+      const db = stockoutByProductId.get(b.product_id)?.days_until_stockout;
+      const hasDa = da !== null && da !== undefined && Number.isFinite(da);
+      const hasDb = db !== null && db !== undefined && Number.isFinite(db);
 
-      const totalCount =
-        (riskSummary?.summary?.critical_stockout_products ?? 0) +
-        (riskSummary?.summary?.high_risk_products ?? 0);
+      if (hasDa && hasDb && da !== db) return da - db;
+      if (hasDa && !hasDb) return -1;
+      if (!hasDa && hasDb) return 1;
 
+      const pa = PRIORITY_RANK[a.priority] ?? 9;
+      const pb = PRIORITY_RANK[b.priority] ?? 9;
+      if (pa !== pb) return pa - pb;
+      return a.product_name.localeCompare(b.product_name);
+    });
+
+    const rows: UrgentRunwayRow[] = sorted.slice(0, 5).map((item) => {
+      const matchedRisk = stockoutByProductId.get(item.product_id);
+      const pres = getStatusPresentation(item.priority || matchedRisk?.risk_level);
       return {
-        source: 'risk' as const,
-        rows,
-        totalCount: totalCount || criticalHighRows.length,
+        productId: item.product_id,
+        productName: item.product_name,
+        currentStock: item.current_stock,
+        daysUntilStockout: matchedRisk?.days_until_stockout ?? null,
+        statusLabel: pres.label,
+        statusTone: pres.tone,
+        orderQty: item.suggested_quantity,
+        estCost: item.estimated_cost,
+        hasMissingRate: item.estimated_cost === null,
       };
-    }
+    });
 
-    return { source: 'none' as const, rows: [] as UrgentRunwayRow[], totalCount: 0 };
-  }, [criticalHighRows, reorderItems, reorderSummary, riskSummary, stockoutByProductId]);
+    return {
+      hasReorder: true,
+      rows,
+      totalEligible: eligible.length,
+    };
+  }, [reorderItems, reorderSummary, stockoutByProductId]);
+
+  // Top 5 selling products by sales value from existing analytics highlights
+  const topSellingProducts = useMemo(() => {
+    const raw = analytics?.highlights?.top_selling_by_value || [];
+    return raw.filter((p) => p.sales_value > 0).slice(0, 5);
+  }, [analytics]);
 
   // --- Signed-out state ---
   if (!isAuthenticated || !getStoredTokens()) {
@@ -339,18 +300,19 @@ export const HomePage: React.FC = () => {
           ))}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 h-80 rounded-lg border border-line bg-surface-muted animate-pulse" />
-          <div className="lg:col-span-4 flex flex-col gap-6">
-            <div className="h-44 rounded-lg border border-line bg-surface-muted animate-pulse" />
-            <div className="h-44 rounded-lg border border-line bg-surface-muted animate-pulse" />
-          </div>
+          <div className="lg:col-span-8 h-72 rounded-lg border border-line bg-surface-muted animate-pulse" />
+          <div className="lg:col-span-4 h-72 rounded-lg border border-line bg-surface-muted animate-pulse" />
         </div>
-        <div className="h-72 rounded-lg border border-line bg-surface-muted animate-pulse" />
+        <div className="h-64 rounded-lg border border-line bg-surface-muted animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="h-44 rounded-lg border border-line bg-surface-muted animate-pulse" />
+          <div className="h-44 rounded-lg border border-line bg-surface-muted animate-pulse" />
+        </div>
       </section>
     );
   }
 
-  // --- Empty state when no analysis has been executed yet ---
+  // --- Empty state when no analysis exists ---
   if (!analytics?.has_analysis || !analytics.summary) {
     return (
       <section className="flex flex-col gap-6">
@@ -453,7 +415,7 @@ export const HomePage: React.FC = () => {
   const reorder = reorderSummary?.has_reorder_analysis ? reorderSummary.summary ?? null : null;
   const leadTimeDays = reorderSummary?.config?.lead_time_days ?? null;
 
-  const negativeStockCount = summary.negative_stock_count;
+  const negativeStockCount = risk?.negative_stock_products ?? summary.negative_stock_count;
   const updatedLabel = formatShortDate(analytics.completed_at || analytics.created_at);
   const dateRangeLabel =
     summary.sales_start_date && summary.sales_end_date
@@ -481,7 +443,7 @@ export const HomePage: React.FC = () => {
   const leadMarkerPct =
     leadTimeDays && leadTimeDays > 0 ? Math.min(95, (leadTimeDays / runwayWindowDays) * 100) : null;
 
-  // Inventory capital breakdown bar (uses non-overlapping excess value vs remaining stock value only when risk run exists)
+  // Inventory capital bar (excess value vs remaining stock value — avoids summing overlapping diagnostics)
   const excessValue = risk?.overlapping_diagnostics.total_excess_value ?? null;
   const totalStockValue = summary.total_stock_value;
   const hasCapitalBar =
@@ -489,17 +451,19 @@ export const HomePage: React.FC = () => {
   const excessBarPct = hasCapitalBar
     ? Math.min(100, Math.round((Math.min(excessValue, totalStockValue) / totalStockValue) * 1000) / 10)
     : 0;
-  const remainingStockValue = hasCapitalBar ? Math.max(0, totalStockValue - Math.min(excessValue, totalStockValue)) : 0;
+  const remainingStockValue = hasCapitalBar
+    ? Math.max(0, totalStockValue - Math.min(excessValue, totalStockValue))
+    : 0;
   const remainingBarPct = hasCapitalBar ? Math.max(0, Math.round((100 - excessBarPct) * 10) / 10) : 0;
 
-  // Monthly Sales Revenue & Purchase Value Trend chart
+  // Grouped Bar Chart: Monthly Sales vs Purchases
   const trends = (analytics.monthly_trends || []).slice(-12);
-  const svgW = 1080;
-  const svgH = 230;
-  const padLeft = 64;
-  const padRight = 32;
-  const padTop = 26;
-  const padBottom = 176;
+  const svgW = 720;
+  const svgH = 248;
+  const padLeft = 60;
+  const padRight = 18;
+  const padTop = 20;
+  const padBottom = 198;
   const plotW = svgW - padLeft - padRight;
   const plotH = padBottom - padTop;
 
@@ -508,32 +472,31 @@ export const HomePage: React.FC = () => {
     ...trends.map((m) => Math.max(m.sales_value || 0, m.purchase_value || 0)),
   );
   const trendScaleMax = maxTrendVal * 1.15;
+  const groupSlotW = trends.length > 0 ? plotW / trends.length : plotW;
+  const barW = Math.max(6, Math.min(26, Math.floor((groupSlotW - 14) / 2)));
+  const barGap = 4;
 
-  const trendPoints = trends.map((m, i) => {
-    const x =
-      trends.length === 1
-        ? padLeft + plotW / 2
-        : Math.round(padLeft + 36 + (i / (trends.length - 1)) * (plotW - 72));
-    const salesY = Math.round(padBottom - ((m.sales_value || 0) / trendScaleMax) * plotH);
-    const purchY = Math.round(padBottom - ((m.purchase_value || 0) / trendScaleMax) * plotH);
+  const barGroups = trends.map((m, i) => {
+    const centerX = padLeft + groupSlotW * i + groupSlotW / 2;
+    const salesH = Math.max(0, Math.round(((m.sales_value || 0) / trendScaleMax) * plotH));
+    const purchH = Math.max(0, Math.round(((m.purchase_value || 0) / trendScaleMax) * plotH));
+    const salesX = Math.round(centerX - barGap / 2 - barW);
+    const purchX = Math.round(centerX + barGap / 2);
     return {
       ...m,
-      x,
-      salesY,
-      purchY,
+      centerX,
+      salesX,
+      salesY: padBottom - salesH,
+      salesH,
+      purchX,
+      purchY: padBottom - purchH,
+      purchH,
     };
   });
 
-  const salesPolyline = trendPoints.map((p) => `${p.x},${p.salesY}`).join(' ');
-  const purchPolyline = trendPoints.map((p) => `${p.x},${p.purchY}`).join(' ');
-  const salesAreaPolygon =
-    trendPoints.length >= 2
-      ? `${salesPolyline} ${trendPoints[trendPoints.length - 1].x},${padBottom} ${trendPoints[0].x},${padBottom}`
-      : '';
-
-  const peakPoint =
-    trendPoints.length > 0
-      ? trendPoints.reduce((best, p) => (p.sales_value > best.sales_value ? p : best), trendPoints[0])
+  const peakMonth =
+    trends.length > 0
+      ? trends.reduce((best, m) => (m.sales_value > best.sales_value ? m : best), trends[0])
       : null;
 
   const avgMonthlySales =
@@ -541,11 +504,12 @@ export const HomePage: React.FC = () => {
       ? trends.reduce((acc, m) => acc + (m.sales_value || 0), 0) / trends.length
       : null;
 
-  const hitWidth = trendPoints.length > 1 ? Math.max(48, Math.floor((plotW - 40) / trendPoints.length)) : 120;
+  // Top 5 selling horizontal bars max value
+  const maxTopSellingVal = Math.max(1, ...topSellingProducts.map((p) => p.sales_value));
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Top Header */}
+      {/* 1. Header */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
           <h1 className="font-display text-page-title text-ink whitespace-nowrap">Business Overview</h1>
@@ -605,35 +569,7 @@ export const HomePage: React.FC = () => {
         </div>
       )}
 
-      {/* Single Negative Stock Alert */}
-      {negativeStockCount > 0 && (
-        <div
-          role="alert"
-          className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2.5 text-danger font-body text-body-sm min-w-0">
-            <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-              warning
-            </span>
-            <span>
-              <strong className="font-semibold tabular-nums">
-                {negativeStockCount.toLocaleString('en-IN')}{' '}
-                {negativeStockCount === 1 ? 'product has' : 'products have'} negative stock
-              </strong>{' '}
-              in the latest snapshot. Verify physical counts before confirming orders.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate('recommendations')}
-            className="font-label text-label-sm text-danger hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Review items →
-          </button>
-        </div>
-      )}
-
-      {/* 4-Column Compact KPI Summary Strip */}
+      {/* 2. 4 KPI Cards */}
       <section
         aria-label="Key business metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
@@ -721,544 +657,604 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Main Asymmetric Focal Grid: Urgent Top 5 Stock Runway (8 cols) + Next Action & Risk (4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 8 Cols: Urgent Top 5 — Stock Runway */}
-        <section className="lg:col-span-8 bg-surface border border-line rounded-lg overflow-hidden flex flex-col min-w-0">
-          <header className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
+      {/* 3. Two Charts Side by Side: Grouped Bars (wider) + Top 5 Selling Horizontal Bars */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Wider Left Chart: Monthly Sales vs Purchases Grouped Bars */}
+        <section className="lg:col-span-8 bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+          <header className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex flex-col gap-0.5 min-w-0">
-              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
-                Urgent Top 5 — Stock Runway
-              </h2>
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+                  Monthly Sales vs Purchases
+                </h2>
+                {summary.sales_growth_pct !== null && (
+                  <span
+                    className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
+                      summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
+                    }`}
+                  >
+                    {summary.sales_growth_pct >= 0 ? '+' : ''}
+                    {summary.sales_growth_pct.toFixed(1)}%
+                  </span>
+                )}
+              </div>
               <p className="font-body text-body-sm text-ink-muted">
-                {leadTimeDays
-                  ? `Days of cover remaining vs. ${leadTimeDays}-day supplier lead time marker (vertical line).`
-                  : 'Days of cover remaining based on the latest risk and forecast run.'}
+                {avgMonthlySales !== null && peakMonth
+                  ? `Avg ${formatCompactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatCompactINR(peakMonth.sales_value, '—')}).`
+                  : 'Monthly sales and purchase totals from processed uploads.'}
               </p>
             </div>
-            {urgentData.totalCount > 0 && (
+
+            <div className="flex flex-wrap items-center gap-3.5 shrink-0">
+              <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-accent inline-block" />
+                <span>Sales</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#9CA3AF] inline-block" />
+                <span>Purchases</span>
+              </span>
               <button
                 type="button"
-                onClick={() => navigate('recommendations')}
-                className="font-label text-label-md text-ink hover:text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => navigate('insights')}
+                className="font-label text-label-sm text-accent hover:underline inline-flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
               >
-                <span>View all {urgentData.totalCount.toLocaleString('en-IN')}</span>
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                <span>Insights</span>
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                   arrow_forward
                 </span>
               </button>
-            )}
+            </div>
           </header>
 
-          {urgentData.rows.length === 0 ? (
-            <div className="px-5 py-10 flex flex-col items-center text-center gap-2.5">
+          {barGroups.length === 0 ? (
+            <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
               <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
-                {risk || reorder ? 'check_circle' : 'assessment'}
+                bar_chart
               </span>
-              <div className="font-label text-label-md text-ink">
-                {risk || reorder
-                  ? 'No urgent stockout or reorder items found'
-                  : 'Risk and reorder analysis has not been run yet'}
-              </div>
-              <p className="font-body text-body-sm text-ink-muted max-w-md">
-                {risk || reorder
-                  ? 'All evaluated products are within safe cover levels in the latest run.'
-                  : 'Run inventory risk and reorder analysis to populate Stock Runway priorities.'}
+              <div className="font-label text-label-md text-ink">No monthly trend data yet</div>
+              <p className="font-body text-body-sm text-ink-muted max-w-sm">
+                Upload sales and purchase history to display monthly grouped bars.
               </p>
-              {!risk && !reorder && (
-                <button
-                  type="button"
-                  disabled={isRunningRisk}
-                  onClick={() => void handleRunRiskAndReorder()}
-                  className="btn-tactile mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                >
-                  {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
-                </button>
-              )}
             </div>
           ) : (
             <div className="w-full overflow-x-auto">
-              <table className="w-full min-w-[600px] text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-line bg-surface-muted">
-                    <th scope="col" className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-                      Product
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
-                    >
-                      On Hand
-                    </th>
-                    <th scope="col" className="px-3 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-                      {leadTimeDays ? `Runway (${leadTimeDays}d lead)` : 'Runway'}
-                    </th>
-                    <th scope="col" className="px-3 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-                      Status
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
-                    >
-                      Order Qty
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-5 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
-                    >
-                      Est. Cost
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {urgentData.rows.map((row) => {
-                    const days = row.daysUntilStockout;
-                    const barPct =
-                      days !== null ? Math.max(0, Math.min(100, (days / runwayWindowDays) * 100)) : 0;
-                    const isBelowLead =
-                      days !== null && leadTimeDays !== null && days <= leadTimeDays;
-                    const barColor =
-                      row.statusTone === 'danger' || isBelowLead
-                        ? 'bg-danger'
-                        : row.statusTone === 'warn'
-                          ? 'bg-warn'
-                          : 'bg-accent';
-                    const textColor =
-                      row.statusTone === 'danger'
-                        ? 'text-danger'
-                        : row.statusTone === 'warn'
-                          ? 'text-warn'
-                          : row.statusTone === 'accent'
-                            ? 'text-accent'
-                            : 'text-ink-muted';
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                className="w-full min-w-[460px] h-[248px] overflow-visible"
+                role="img"
+                aria-label="Monthly sales versus purchases grouped bar chart"
+              >
+                {[1, 0.66, 0.33, 0].map((ratio) => {
+                  const y = Math.round(padBottom - ratio * plotH);
+                  const labelVal = formatAxisINR(trendScaleMax * ratio);
+                  return (
+                    <g key={ratio}>
+                      <line
+                        x1={padLeft}
+                        y1={y}
+                        x2={svgW - padRight}
+                        y2={y}
+                        stroke={ratio === 0 ? '#CFCBC3' : '#E6E4DF'}
+                        strokeDasharray={ratio === 0 ? undefined : '3 3'}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={padLeft - 8}
+                        y={y + 4}
+                        textAnchor="end"
+                        fill="#71717A"
+                        fontSize="11"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {labelVal}
+                      </text>
+                    </g>
+                  );
+                })}
 
-                    return (
-                      <tr key={row.productId} className="hover:bg-surface-muted transition-colors">
-                        <td className="px-5 py-3 max-w-[240px]">
-                          <div className="font-label text-label-md text-ink truncate" title={row.productName}>
-                            {row.productName}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
-                          {row.currentStock === null ? (
-                            <span className="text-ink-subtle">—</span>
-                          ) : (
-                            <span className={row.currentStock < 0 ? 'text-danger font-semibold' : 'text-ink'}>
-                              {row.currentStock.toLocaleString('en-IN')}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3 whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="w-24 h-2 bg-rail rounded-[2px] relative shrink-0"
-                              title={
-                                days !== null
-                                  ? `${days.toFixed(1).replace(/\.0$/, '')} days cover${leadTimeDays ? ` vs ${leadTimeDays}-day lead time` : ''}`
-                                  : 'Days of cover unavailable'
-                              }
-                            >
-                              {days !== null && barPct > 0 && (
-                                <div className={`h-full rounded-[2px] ${barColor}`} style={{ width: `${barPct}%` }} />
-                              )}
-                              {leadMarkerPct !== null && (
-                                <div
-                                  className="absolute -top-0.5 -bottom-0.5 w-[1.5px] bg-ink"
-                                  style={{ left: `${leadMarkerPct}%` }}
-                                />
-                              )}
-                            </div>
-                            <span className={`font-mono text-[12px] tabular-nums ${days !== null ? textColor : 'text-ink-subtle'}`}>
-                              {days !== null ? `${Math.round(days)}d` : '—'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 whitespace-nowrap">
-                          <span className={`font-label text-label-sm ${textColor}`}>{row.statusLabel}</span>
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono text-mono-sm text-ink font-medium tabular-nums whitespace-nowrap">
-                          {row.orderQty !== null ? row.orderQty.toLocaleString('en-IN') : '—'}
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
-                          {row.estCost !== null ? (
-                            <span className="text-ink" title={formatExactINR(row.estCost)}>
-                              {formatExactINR(row.estCost)}
-                            </span>
-                          ) : row.hasMissingRate ? (
-                            <span className="text-ink-subtle font-body text-[12px]">No rate</span>
-                          ) : (
-                            <span className="text-ink-subtle">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                {barGroups.map((g, idx) => {
+                  const isHovered = hoveredTrendIdx === idx;
+                  const isPeak = peakMonth && g.month === peakMonth.month;
+                  return (
+                    <g key={g.month}>
+                      {isHovered && (
+                        <rect
+                          x={padLeft + groupSlotW * idx + 2}
+                          y={padTop - 4}
+                          width={Math.max(10, groupSlotW - 4)}
+                          height={plotH + 4}
+                          rx="4"
+                          fill="#F2F0EC"
+                          fillOpacity="0.6"
+                        />
+                      )}
+                      {g.salesH > 0 && (
+                        <rect
+                          x={g.salesX}
+                          y={g.salesY}
+                          width={barW}
+                          height={g.salesH}
+                          rx="2"
+                          fill="#0F766E"
+                          opacity={hoveredTrendIdx === null || isHovered ? 1 : 0.72}
+                        />
+                      )}
+                      {g.purchH > 0 && (
+                        <rect
+                          x={g.purchX}
+                          y={g.purchY}
+                          width={barW}
+                          height={g.purchH}
+                          rx="2"
+                          fill="#9CA3AF"
+                          opacity={hoveredTrendIdx === null || isHovered ? 0.92 : 0.6}
+                        />
+                      )}
+                      <text
+                        x={g.centerX}
+                        y={padBottom + 20}
+                        textAnchor="middle"
+                        fill={isPeak || isHovered ? '#141417' : '#71717A'}
+                        fontSize="11.5"
+                        fontWeight={isPeak || isHovered ? '600' : '400'}
+                        fontFamily="Public Sans, sans-serif"
+                      >
+                        {barGroups.length > 7 ? g.short_label : g.label}
+                      </text>
+                      <rect
+                        x={padLeft + groupSlotW * idx}
+                        y={padTop - 4}
+                        width={groupSlotW}
+                        height={padBottom - padTop + 28}
+                        fill="transparent"
+                        className="cursor-pointer"
+                        onMouseEnter={(e) => {
+                          setHoveredTrendIdx(idx);
+                          setChartTooltip({
+                            title: g.label,
+                            subtitle: isPeak ? 'Peak sales month' : undefined,
+                            x: e.clientX,
+                            y: e.clientY,
+                            rows: [
+                              {
+                                label: 'Sales',
+                                value: formatExactINR(g.sales_value, '—'),
+                                dotColor: '#0F766E',
+                                highlight: true,
+                              },
+                              {
+                                label: 'Purchases',
+                                value: formatExactINR(g.purchase_value, '—'),
+                                dotColor: '#9CA3AF',
+                              },
+                              {
+                                label: 'Units sold',
+                                value: g.sales_quantity.toLocaleString('en-IN'),
+                              },
+                            ],
+                          });
+                        }}
+                        onMouseMove={(e) => {
+                          setChartTooltip((prev) =>
+                            prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                          );
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredTrendIdx(null);
+                          setChartTooltip(null);
+                        }}
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
           )}
         </section>
 
-        {/* Right 4 Cols: Next Recommended Action & Inventory Capital & Risk */}
-        <div className="lg:col-span-4 flex flex-col gap-6 min-w-0">
-          {/* Next Recommended Action */}
-          <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
+        {/* Right Chart: Top 5 Selling Products (Horizontal Bars) */}
+        <section className="lg:col-span-4 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
+          <header className="flex items-start justify-between gap-2">
+            <div className="flex flex-col gap-0.5 min-w-0">
               <h2 className="font-display text-section-title text-ink whitespace-nowrap">
-                {reorder
-                  ? reorder.products_requiring_reorder > 0
-                    ? 'Review Draft Reorder Plan'
-                    : 'Stock Levels Covered'
-                  : 'Generate Reorder Plan'}
+                Top 5 Selling Products
               </h2>
+              <p className="font-body text-body-sm text-ink-muted">Ranked by historical sales value</p>
+            </div>
+          </header>
+
+          {topSellingProducts.length === 0 ? (
+            <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
+              <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
+                leaderboard
+              </span>
+              <div className="font-label text-label-md text-ink">No product sales yet</div>
               <p className="font-body text-body-sm text-ink-muted">
-                {reorder ? (
-                  reorder.products_requiring_reorder > 0 ? (
-                    <>
-                      {reorder.products_requiring_reorder.toLocaleString('en-IN')} products need replenishment totaling{' '}
-                      {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
-                      {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}). Reviewing drafts does
-                      not place supplier orders.
-                    </>
-                  ) : (
-                    'No products currently fall below their calculated reorder point in this analysis run.'
-                  )
-                ) : (
-                  'Run the risk and reorder engine to compute safety stock, reorder points, and draft order quantities.'
-                )}
+                Top sellers appear once sales records are analyzed.
               </p>
             </div>
+          ) : (
+            <div className="flex-1 flex flex-col justify-center gap-3.5">
+              {topSellingProducts.map((product, index) => {
+                const widthPct = Math.max(4, Math.round((product.sales_value / maxTopSellingVal) * 100));
+                return (
+                  <div
+                    key={product.product_id}
+                    className="flex flex-col gap-1.5 group cursor-default"
+                    onMouseEnter={(e) =>
+                      setChartTooltip({
+                        title: product.product_name,
+                        subtitle: `#${index + 1} by sales value`,
+                        x: e.clientX,
+                        y: e.clientY,
+                        rows: [
+                          {
+                            label: 'Sales value',
+                            value: formatExactINR(product.sales_value, '—'),
+                            dotColor: '#0F766E',
+                            highlight: true,
+                          },
+                          {
+                            label: 'Qty sold',
+                            value: formatQuantity(product.sales_quantity, product.unit || 'units'),
+                          },
+                        ],
+                      })
+                    }
+                    onMouseMove={(e) => {
+                      setChartTooltip((prev) =>
+                        prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                      );
+                    }}
+                    onMouseLeave={() => setChartTooltip(null)}
+                  >
+                    <div className="flex items-baseline justify-between gap-2 min-w-0">
+                      <span
+                        className="font-label text-label-sm text-ink truncate"
+                        title={product.product_name}
+                      >
+                        {product.product_name}
+                      </span>
+                      <span className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0">
+                        {formatCompactINR(product.sales_value, '—')}
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
+                      <div
+                        className={`h-full rounded-[2px] transition-opacity ${
+                          index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
+                        }`}
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
 
-            <div className="flex flex-col gap-2">
-              {reorder ? (
-                <button
-                  type="button"
-                  onClick={() => navigate('recommendations')}
-                  className="btn-tactile w-full inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
-                >
-                  <span className="truncate">
-                    {reorder.products_requiring_reorder > 0
-                      ? `Open Recommendations (${formatCompactINR(reorder.estimated_total_purchase_cost, '—')})`
-                      : 'Open Recommendations'}
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={isRunningRisk}
-                  onClick={() => void handleRunRiskAndReorder()}
-                  className="btn-tactile w-full inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                >
-                  {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
-                </button>
-              )}
+      {/* 4. Urgent Top 5 — Stock Runway Table (Full Width, current_stock >= 0 only, sorted by days of cover) */}
+      <section className="w-full bg-surface border border-line rounded-lg overflow-hidden flex flex-col">
+        <header className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+              Urgent Top 5 — Stock Runway
+            </h2>
+            <p className="font-body text-body-sm text-ink-muted">
+              Reorder items with non-negative stock, sorted by days of cover
+              {leadTimeDays ? ` vs. ${leadTimeDays}-day supplier lead time marker (vertical line).` : '.'}
+            </p>
+          </div>
+          {urgentData.totalEligible > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate('recommendations')}
+              className="font-label text-label-md text-ink hover:text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>View all {urgentData.totalEligible.toLocaleString('en-IN')}</span>
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                arrow_forward
+              </span>
+            </button>
+          )}
+        </header>
+
+        {urgentData.rows.length === 0 ? (
+          <div className="px-5 py-10 flex flex-col items-center text-center gap-2.5">
+            <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
+              {urgentData.hasReorder ? 'check_circle' : 'assessment'}
+            </span>
+            <div className="font-label text-label-md text-ink">
+              {urgentData.hasReorder
+                ? 'No non-negative stock items currently require reorder'
+                : 'Reorder analysis has not been run yet'}
+            </div>
+            <p className="font-body text-body-sm text-ink-muted max-w-md">
+              {urgentData.hasReorder
+                ? 'Products with negative stock are excluded here and can be reviewed on Recommendations.'
+                : 'Run risk and reorder analysis to populate Stock Runway priorities.'}
+            </p>
+            {!urgentData.hasReorder && (
               <button
                 type="button"
-                onClick={() => navigate('advisor')}
-                className="btn-tactile w-full inline-flex items-center justify-center px-4 py-2 rounded-md bg-surface text-ink border border-line hover:bg-surface-muted font-label text-label-md transition-colors whitespace-nowrap cursor-pointer"
+                disabled={isRunningRisk}
+                onClick={() => void handleRunRiskAndReorder()}
+                className="btn-tactile mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
               >
-                Ask Stock Advisor
+                {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
               </button>
-            </div>
-          </section>
+            )}
+          </div>
+        ) : (
+          <div className="w-full overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-line bg-surface-muted">
+                  <th scope="col" className="px-5 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                    Product
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
+                  >
+                    On Hand
+                  </th>
+                  <th scope="col" className="px-4 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                    {leadTimeDays ? `Runway (${leadTimeDays}d lead)` : 'Runway'}
+                  </th>
+                  <th scope="col" className="px-4 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                    Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
+                  >
+                    Order Qty
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-5 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap"
+                  >
+                    Est. Cost
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {urgentData.rows.map((row) => {
+                  const days = row.daysUntilStockout;
+                  const barPct =
+                    days !== null ? Math.max(0, Math.min(100, (days / runwayWindowDays) * 100)) : 0;
+                  const isBelowLead =
+                    days !== null && leadTimeDays !== null && days <= leadTimeDays;
+                  const barColor =
+                    row.statusTone === 'danger' || isBelowLead
+                      ? 'bg-danger'
+                      : row.statusTone === 'warn'
+                        ? 'bg-warn'
+                        : 'bg-accent';
+                  const textColor =
+                    row.statusTone === 'danger'
+                      ? 'text-danger'
+                      : row.statusTone === 'warn'
+                        ? 'text-warn'
+                        : row.statusTone === 'accent'
+                          ? 'text-accent'
+                          : 'text-ink-muted';
 
-          {/* Inventory Capital & Risk */}
-          <section className="bg-surface border border-line rounded-lg divide-y divide-line">
-            <header className="px-5 py-4 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-section-title text-ink whitespace-nowrap truncate">
-                  Inventory Capital &amp; Risk
-                </h2>
-                <span
-                  className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0"
-                  title={formatExactINR(summary.total_stock_value)}
-                >
-                  {formatCompactINR(summary.total_stock_value, '—')}
-                </span>
-              </div>
+                  return (
+                    <tr key={row.productId} className="hover:bg-surface-muted transition-colors">
+                      <td className="px-5 py-3">
+                        <div className="font-label text-label-md text-ink" title={row.productName}>
+                          {row.productName}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-mono-sm text-ink tabular-nums whitespace-nowrap">
+                        {row.currentStock.toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className="w-28 h-2 bg-rail rounded-[2px] relative shrink-0"
+                            title={
+                              days !== null
+                                ? `${days.toFixed(1).replace(/\.0$/, '')} days cover${leadTimeDays ? ` vs ${leadTimeDays}-day lead time` : ''}`
+                                : 'Days of cover unavailable'
+                            }
+                          >
+                            {days !== null && barPct > 0 && (
+                              <div className={`h-full rounded-[2px] ${barColor}`} style={{ width: `${barPct}%` }} />
+                            )}
+                            {leadMarkerPct !== null && (
+                              <div
+                                className="absolute -top-0.5 -bottom-0.5 w-[1.5px] bg-ink"
+                                style={{ left: `${leadMarkerPct}%` }}
+                              />
+                            )}
+                          </div>
+                          <span className={`font-mono text-[12px] tabular-nums ${days !== null ? textColor : 'text-ink-subtle'}`}>
+                            {days !== null ? `${Math.round(days)}d` : '—'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className={`font-label text-label-sm ${textColor}`}>{row.statusLabel}</span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-mono-sm text-ink font-medium tabular-nums whitespace-nowrap">
+                        {row.orderQty.toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
+                        {row.estCost !== null ? (
+                          <span className="text-ink" title={formatExactINR(row.estCost)}>
+                            {formatExactINR(row.estCost)}
+                          </span>
+                        ) : row.hasMissingRate ? (
+                          <span className="text-ink-subtle font-body text-[12px]">No rate</span>
+                        ) : (
+                          <span className="text-ink-subtle">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
-              {hasCapitalBar ? (
-                <div className="flex flex-col gap-1.5">
-                  <div className="w-full h-2 rounded-[2px] overflow-hidden flex bg-rail">
-                    <div
-                      className="h-full bg-warn"
-                      style={{ width: `${excessBarPct}%` }}
-                      title={`Excess stock value: ${formatExactINR(excessValue)} (${excessBarPct}%)`}
-                    />
-                    <div
-                      className="h-full bg-accent"
-                      style={{ width: `${remainingBarPct}%` }}
-                      title={`Remaining stock value: ${formatExactINR(remainingStockValue)} (${remainingBarPct}%)`}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2 font-body text-[12px] text-ink-muted tabular-nums">
-                    <span>Excess: {formatCompactINR(excessValue, '—')}</span>
-                    <span>Other stock: {formatCompactINR(remainingStockValue, '—')}</span>
-                  </div>
-                </div>
+      {/* 5. Next Action & Inventory Capital Side by Side */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        {/* Next Recommended Action */}
+        <section className="bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-5">
+          <div className="flex flex-col gap-1.5">
+            <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
+            <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+              {reorder
+                ? reorder.products_requiring_reorder > 0
+                  ? 'Review Draft Reorder Plan'
+                  : 'Stock Levels Covered'
+                : 'Generate Reorder Plan'}
+            </h2>
+            <p className="font-body text-body-sm text-ink-muted">
+              {reorder ? (
+                reorder.products_requiring_reorder > 0 ? (
+                  <>
+                    {reorder.products_requiring_reorder.toLocaleString('en-IN')} products need replenishment totaling{' '}
+                    {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
+                    {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}). Reviewing drafts does
+                    not place supplier orders.
+                  </>
+                ) : (
+                  'No products currently fall below their calculated reorder point in this analysis run.'
+                )
               ) : (
-                <p className="font-body text-body-sm text-ink-muted">
-                  Run risk analysis to view excess stock capital and risk counts.
-                </p>
+                'Run the risk and reorder engine to compute safety stock, reorder points, and draft order quantities.'
               )}
-            </header>
+            </p>
+          </div>
 
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            {reorder ? (
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="btn-tactile flex-1 inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+              >
+                <span className="truncate">
+                  {reorder.products_requiring_reorder > 0
+                    ? `Open Recommendations (${formatCompactINR(reorder.estimated_total_purchase_cost, '—')})`
+                    : 'Open Recommendations'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isRunningRisk}
+                onClick={() => void handleRunRiskAndReorder()}
+                className="btn-tactile flex-1 inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('advisor')}
+              className="btn-tactile inline-flex items-center justify-center px-4 py-2 rounded-md bg-surface text-ink border border-line hover:bg-surface-muted font-label text-label-md transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Ask Stock Advisor
+            </button>
+          </div>
+        </section>
+
+        {/* Inventory Capital & Risk */}
+        <section className="bg-surface border border-line rounded-lg divide-y divide-line flex flex-col justify-between">
+          <div className="px-5 py-4 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+                Inventory Capital &amp; Risk
+              </h2>
+              <span
+                className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0"
+                title={formatExactINR(summary.total_stock_value)}
+              >
+                {formatCompactINR(summary.total_stock_value, '—')}
+              </span>
+            </div>
+
+            {hasCapitalBar ? (
+              <div className="flex flex-col gap-1.5">
+                <div className="w-full h-2 rounded-[2px] overflow-hidden flex bg-rail">
+                  <div
+                    className="h-full bg-warn"
+                    style={{ width: `${excessBarPct}%` }}
+                    title={`Excess stock value: ${formatExactINR(excessValue)} (${excessBarPct}%)`}
+                  />
+                  <div
+                    className="h-full bg-accent"
+                    style={{ width: `${remainingBarPct}%` }}
+                    title={`Other stock value: ${formatExactINR(remainingStockValue)} (${remainingBarPct}%)`}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 font-body text-[12px] text-ink-muted tabular-nums">
+                  <span>Excess: {formatCompactINR(excessValue, '—')}</span>
+                  <span>Other stock: {formatCompactINR(remainingStockValue, '—')}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="font-body text-body-sm text-ink-muted">
+                Run risk analysis to view excess stock capital and risk counts.
+              </p>
+            )}
+
+            {negativeStockCount > 0 && (
+              <button
+                type="button"
+                onClick={() => navigate('recommendations')}
+                className="self-start font-body text-[12px] text-ink-muted hover:text-ink hover:underline transition-colors cursor-pointer"
+              >
+                {negativeStockCount.toLocaleString('en-IN')} stock entries need checking
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-line">
             <div className="px-5 py-3.5 flex flex-col gap-0.5">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-label text-label-md text-ink">Critical stockout risk</span>
-                <span className={`font-mono text-label-sm tabular-nums shrink-0 ${risk && risk.critical_stockout_products > 0 ? 'text-danger' : 'text-ink-subtle'}`}>
+                <span className="font-label text-label-sm text-ink">Critical stockout risk</span>
+                <span
+                  className={`font-mono text-label-sm tabular-nums shrink-0 ${
+                    risk && risk.critical_stockout_products > 0 ? 'text-danger' : 'text-ink-subtle'
+                  }`}
+                >
                   {risk ? `${risk.critical_stockout_products.toLocaleString('en-IN')} SKUs` : '—'}
                 </span>
               </div>
-              <p className="font-body text-body-sm text-ink-muted">
+              <p className="font-body text-[12px] text-ink-muted">
                 {risk
-                  ? `${risk.critical_cover_or_zero_products.toLocaleString('en-IN')} at zero or low cover · ${risk.high_risk_products.toLocaleString('en-IN')} high risk.`
+                  ? `${risk.critical_cover_or_zero_products.toLocaleString('en-IN')} zero/low cover · ${risk.high_risk_products.toLocaleString('en-IN')} high risk.`
                   : 'Available after risk analysis.'}
               </p>
             </div>
 
             <div className="px-5 py-3.5 flex flex-col gap-0.5">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-label text-label-md text-ink">Missing purchase rates</span>
+                <span className="font-label text-label-sm text-ink">Missing purchase rates</span>
                 <span className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0">
                   {reorder ? `${reorder.unpriced_reorder_items_count.toLocaleString('en-IN')} SKUs` : '—'}
                 </span>
               </div>
-              <p className="font-body text-body-sm text-ink-muted">
+              <p className="font-body text-[12px] text-ink-muted">
                 {reorder
-                  ? 'Items in the reorder queue without a recent supplier rate.'
+                  ? 'Reorder items without a recent supplier rate.'
                   : 'Available after reorder analysis.'}
               </p>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
-
-      {/* Supporting Chart: Sales Revenue & Purchase Value Trend */}
-      <section className="bg-surface border border-line rounded-lg p-5 sm:p-6 flex flex-col gap-4 relative">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h2 className="font-display text-section-title text-ink whitespace-nowrap">
-                Sales Revenue &amp; Purchase Value Trend
-              </h2>
-              {summary.sales_growth_pct !== null && (
-                <span
-                  className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
-                    summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
-                  }`}
-                >
-                  {summary.sales_growth_pct >= 0 ? '+' : ''}
-                  {summary.sales_growth_pct.toFixed(1)}% vs prior period
-                </span>
-              )}
-            </div>
-            <p className="font-body text-body-sm text-ink-muted">
-              {avgMonthlySales !== null && peakPoint
-                ? `Sales averaged ${formatCompactINR(avgMonthlySales, '—')}/month, peaking in ${peakPoint.label} at ${formatCompactINR(peakPoint.sales_value, '—')}.`
-                : 'Monthly sales and purchase totals from your processed uploads.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4 shrink-0">
-            <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
-              <span className="w-3 h-0.5 bg-accent inline-block" />
-              <span>Sales (₹)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-              <span className="w-3 h-0.5 border-t-2 border-dashed border-ink-subtle inline-block" />
-              <span>Purchases (₹)</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => navigate('insights')}
-              className="font-label text-label-md text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <span>Full insights</span>
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                arrow_forward
-              </span>
-            </button>
-          </div>
-        </header>
-
-        {trendPoints.length === 0 ? (
-          <div className="py-12 flex flex-col items-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted">
-            <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
-              show_chart
-            </span>
-            <div className="font-label text-label-md text-ink">No monthly trend data yet</div>
-            <p className="font-body text-body-sm text-ink-muted max-w-sm">
-              Upload sales and purchase history to display monthly revenue and procurement trends.
-            </p>
-          </div>
-        ) : (
-          <div className="w-full pt-1 overflow-x-auto">
-            <svg
-              viewBox={`0 0 ${svgW} ${svgH}`}
-              className="w-full min-w-[560px] h-56 overflow-visible"
-              role="img"
-              aria-label="Monthly sales revenue and purchase value trend"
-            >
-              {[1, 0.66, 0.33, 0].map((ratio) => {
-                const y = Math.round(padBottom - ratio * plotH);
-                const labelVal = formatAxisINR(trendScaleMax * ratio);
-                return (
-                  <g key={ratio}>
-                    <line
-                      x1={padLeft}
-                      y1={y}
-                      x2={svgW - padRight}
-                      y2={y}
-                      stroke={ratio === 0 ? '#CFCBC3' : '#E6E4DF'}
-                      strokeDasharray={ratio === 0 ? undefined : '3 3'}
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={padLeft - 10}
-                      y={y + 4}
-                      textAnchor="end"
-                      fill="#71717A"
-                      fontSize="11"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {labelVal}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {salesAreaPolygon && (
-                <polygon points={salesAreaPolygon} fill="#F0FDFA" fillOpacity="0.9" />
-              )}
-
-              {trendPoints.length >= 2 && (
-                <>
-                  <polyline
-                    points={purchPolyline}
-                    fill="none"
-                    stroke="#71717A"
-                    strokeWidth="1.75"
-                    strokeDasharray="5 4"
-                    strokeLinejoin="round"
-                  />
-                  <polyline
-                    points={salesPolyline}
-                    fill="none"
-                    stroke="#0F766E"
-                    strokeWidth="2.25"
-                    strokeLinejoin="round"
-                  />
-                </>
-              )}
-
-              {trendPoints.map((pt, idx) => {
-                const isPeak = peakPoint && pt.month === peakPoint.month;
-                const isHovered = hoveredTrendIdx === idx;
-                return (
-                  <g key={pt.month}>
-                    {isHovered && (
-                      <line
-                        x1={pt.x}
-                        y1={padTop}
-                        x2={pt.x}
-                        y2={padBottom}
-                        stroke="#CFCBC3"
-                        strokeDasharray="3 3"
-                        strokeWidth="1"
-                      />
-                    )}
-                    <circle
-                      cx={pt.x}
-                      cy={pt.salesY}
-                      r={isPeak || isHovered ? 4.5 : 3.5}
-                      fill={isPeak ? '#0F766E' : '#FFFFFF'}
-                      stroke="#0F766E"
-                      strokeWidth="2"
-                    />
-                    <circle
-                      cx={pt.x}
-                      cy={pt.purchY}
-                      r={isHovered ? 3.5 : 2.5}
-                      fill={isHovered ? '#71717A' : '#FFFFFF'}
-                      stroke="#71717A"
-                      strokeWidth="1.5"
-                    />
-                    {(isPeak || trendPoints.length <= 8) && (
-                      <text
-                        x={pt.x}
-                        y={Math.max(14, pt.salesY - 12)}
-                        textAnchor="middle"
-                        fill={isPeak ? '#0F766E' : '#52525B'}
-                        fontSize={isPeak ? '11.5' : '10.5'}
-                        fontWeight={isPeak ? '600' : '400'}
-                        fontFamily="JetBrains Mono, monospace"
-                      >
-                        {isPeak ? `Peak ${formatCompactINR(pt.sales_value, '')}` : formatCompactINR(pt.sales_value, '')}
-                      </text>
-                    )}
-                    <text
-                      x={pt.x}
-                      y={204}
-                      textAnchor="middle"
-                      fill={isPeak || isHovered ? '#141417' : '#71717A'}
-                      fontSize="11.5"
-                      fontWeight={isPeak || isHovered ? '600' : '400'}
-                      fontFamily="Public Sans, sans-serif"
-                    >
-                      {trendPoints.length > 8 ? pt.short_label : pt.label}
-                    </text>
-                    <rect
-                      x={pt.x - hitWidth / 2}
-                      y={padTop - 8}
-                      width={hitWidth}
-                      height={padBottom - padTop + 16}
-                      fill="transparent"
-                      className="cursor-pointer"
-                      onMouseEnter={(e) => {
-                        setHoveredTrendIdx(idx);
-                        setChartTooltip({
-                          title: pt.label,
-                          subtitle: isPeak ? 'Peak month' : undefined,
-                          x: e.clientX,
-                          y: e.clientY,
-                          rows: [
-                            {
-                              label: 'Sales',
-                              value: formatExactINR(pt.sales_value, '—'),
-                              dotColor: '#0F766E',
-                              highlight: true,
-                            },
-                            {
-                              label: 'Purchases',
-                              value: formatExactINR(pt.purchase_value, '—'),
-                              dotColor: '#71717A',
-                            },
-                            {
-                              label: 'Units sold',
-                              value: pt.sales_quantity.toLocaleString('en-IN'),
-                            },
-                          ],
-                        });
-                      }}
-                      onMouseMove={(e) => {
-                        setChartTooltip((prev) =>
-                          prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
-                        );
-                      }}
-                      onMouseLeave={() => {
-                        setHoveredTrendIdx(null);
-                        setChartTooltip(null);
-                      }}
-                    />
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-        )}
-      </section>
 
       <ChartTooltip data={chartTooltip} />
     </div>
