@@ -68,6 +68,14 @@ function formatWholeINR(value: number | null | undefined, fallback = '—'): str
   return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
 }
 
+function formatStuckBarText(
+  row: { value: number; count: number },
+  includeValue: boolean,
+): string {
+  const countText = `${row.count.toLocaleString('en-IN')} products`;
+  return includeValue ? `${formatWholeINR(row.value)} · ${countText}` : countText;
+}
+
 function niceRoundStep(span: number): number {
   if (span <= 0) return 10_000;
   const raw = span / 4;
@@ -186,7 +194,7 @@ const DemandTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
     | {
         fullLabel?: string;
         actualQty?: number | null;
-        totalProducts?: number;
+        activeProducts?: number;
       }
     | undefined;
   if (!row) return null;
@@ -207,9 +215,9 @@ const DemandTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
             {formatQuantity(Math.round(row.actualQty ?? 0), 'units')}
           </span>
         </div>
-        {(row.totalProducts ?? 0) > 0 && (
+        {(row.activeProducts ?? 0) > 0 && (
           <div className="font-body text-[11px] text-ink-subtle pt-0.5">
-            All {(row.totalProducts ?? 0).toLocaleString('en-IN')} products
+            {(row.activeProducts ?? 0).toLocaleString('en-IN')} products with sales
           </div>
         )}
       </div>
@@ -495,9 +503,9 @@ export const InsightsPage: React.FC = () => {
       axisLabel: useShort ? m.short_label : m.label,
       fullLabel: m.label,
       actualQty: Math.round(m.sales_quantity || 0),
-      totalProducts: summary?.unique_products ?? 0,
+      activeProducts: m.active_products ?? 0,
     }));
-  }, [periodTrends, summary?.unique_products]);
+  }, [periodTrends]);
 
   const lastDemandIdx = demandChartData.length - 1;
   const renderDemandEndLabel = useCallback(
@@ -544,13 +552,24 @@ export const InsightsPage: React.FC = () => {
     if (periodTrends.length > 0) {
       const totalUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
       const avgUnits = Math.round(totalUnits / periodTrends.length);
-      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${summary?.unique_products.toLocaleString('en-IN') ?? 0} products`;
+      if (periodTrends.length === allTrends.length) {
+        const sellingCount = summary?.active_products ?? 0;
+        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products with sales`;
+      }
+      if (periodTrends.length === 1) {
+        const sellingCount = periodTrends[0].active_products ?? 0;
+        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products with sales`;
+      }
+      const avgSelling = Math.round(
+        periodTrends.reduce((s, m) => s + (m.active_products || 0), 0) / periodTrends.length,
+      );
+      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)`;
     }
     if (hasForecast && typeof forecastQtyRaw === 'number') {
       return `Forecast: ${Math.round(forecastQtyRaw).toLocaleString('en-IN')} units for ${forecastLabel}`;
     }
     return 'No demand data available yet';
-  }, [periodTrends, summary?.unique_products, hasForecast, forecastQtyRaw, forecastLabel]);
+  }, [periodTrends, allTrends.length, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
 
   // --- 2. Sales vs Purchases ---
   const salesPurchaseData = useMemo(() => {
@@ -675,6 +694,14 @@ export const InsightsPage: React.FC = () => {
     return `${largest.label} ties up the most: ${formatWholeINR(largest.value)} (${largest.count.toLocaleString('en-IN')} products)`;
   }, [risk, hasAnyStuckStock, hasStuckValue, stuckStockData]);
 
+  const stuckRightMargin = useMemo(() => {
+    const maxChars = stuckStockData.reduce(
+      (max, row) => Math.max(max, formatStuckBarText(row, hasStuckValue).length),
+      0,
+    );
+    return Math.max(210, Math.ceil(maxChars * 7.6) + 28);
+  }, [stuckStockData, hasStuckValue]);
+
   const renderStuckBarLabel = useCallback(
     (props: PointLabelProps & { width?: string | number; height?: string | number }) => {
       const { x, y, width, height, index } = props;
@@ -688,13 +715,12 @@ export const InsightsPage: React.FC = () => {
       if (!Number.isFinite(numX) || !Number.isFinite(numY) || !Number.isFinite(numW) || !Number.isFinite(numH)) {
         return <g />;
       }
-      const text = hasStuckValue
-        ? `${formatWholeINR(row.value)} · ${row.count.toLocaleString('en-IN')} products`
-        : `${row.count.toLocaleString('en-IN')} products`;
+      const text = formatStuckBarText(row, hasStuckValue);
       return (
         <text
           x={numX + numW + 8}
           y={numY + numH / 2 + 4}
+          textAnchor="start"
           fill={LABEL_INK}
           fontSize={11.5}
           fontFamily="JetBrains Mono, monospace"
@@ -1334,10 +1360,18 @@ export const InsightsPage: React.FC = () => {
               {deadCount.toLocaleString('en-IN')} dead stock ·{' '}
               <button
                 type="button"
-                onClick={() => navigate('recommendations')}
+                onClick={() => {
+                  const targetTab = excessCount > 0 ? 'excess' : slowCount > 0 ? 'slow' : 'dead';
+                  try {
+                    window.sessionStorage.setItem('compass_rec_initial_tab', targetTab);
+                  } catch {
+                    // Ignore storage access errors
+                  }
+                  navigate('recommendations');
+                }}
                 className="text-accent hover:underline cursor-pointer"
               >
-                Review reorder list
+                Review excess &amp; slow stock
               </button>
             </p>
           )}
@@ -1373,7 +1407,7 @@ export const InsightsPage: React.FC = () => {
               <BarChart
                 data={stuckStockData}
                 layout="vertical"
-                margin={{ top: 6, right: 175, left: 4, bottom: 4 }}
+                margin={{ top: 6, right: stuckRightMargin, left: 4, bottom: 4 }}
                 barCategoryGap="36%"
               >
                 <CartesianGrid horizontal={false} stroke={GRID_LINE} strokeDasharray="3 3" />

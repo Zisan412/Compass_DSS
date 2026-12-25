@@ -97,7 +97,24 @@ export const RecommendationsPage: React.FC = () => {
   const [serviceLevel, setServiceLevel] = useState<number>(95);
 
   // Filters, sorting, and inspect modal state
-  const [realTab, setRealTab] = useState<RealWorkspaceTab>('reorder_queue');
+  const [realTab, setRealTab] = useState<RealWorkspaceTab>(() => {
+    try {
+      const saved = window.sessionStorage.getItem('compass_rec_initial_tab');
+      if (saved === 'excess' || saved === 'slow' || saved === 'dead') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'reorder_queue';
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.removeItem('compass_rec_initial_tab');
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
   const [realCategoryFilter, setRealCategoryFilter] = useState<string>('All Categories');
   const [realSearch, setRealSearch] = useState('');
   const [realSort, setRealSort] = useState<'priority' | 'cost_desc' | 'qty_desc' | 'stock_asc'>('priority');
