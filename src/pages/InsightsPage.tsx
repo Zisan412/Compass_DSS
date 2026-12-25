@@ -39,7 +39,6 @@ const SALES_TEAL = '#0F766E';
 const SALES_TEAL_SOFT = '#CCFBF1';
 const PURCHASE_GREY = '#9CA3AF';
 const EXCESS_AMBER = '#D97706';
-const SLOW_AMBER = '#B45309';
 const DEAD_RED = '#B91C1C';
 const GRID_LINE = '#E6E4DF';
 const AXIS_INK = '#71717A';
@@ -68,12 +67,34 @@ function formatWholeINR(value: number | null | undefined, fallback = '—'): str
   return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
 }
 
-function formatStuckBarText(
-  row: { value: number; count: number },
-  includeValue: boolean,
-): string {
-  const countText = `${row.count.toLocaleString('en-IN')} products`;
-  return includeValue ? `${formatWholeINR(row.value)} · ${countText}` : countText;
+function parseIsoUtcMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  return Date.UTC(y, m - 1, d);
+}
+
+function diffUtcDays(laterIso: string, earlierIso: string): number | null {
+  const laterMs = parseIsoUtcMs(laterIso);
+  const earlierMs = parseIsoUtcMs(earlierIso);
+  if (laterMs === null || earlierMs === null) return null;
+  return Math.floor((laterMs - earlierMs) / 86_400_000);
+}
+
+const MOVEMENT_CLASSES = ['FAST_MOVING', 'MEDIUM_MOVING', 'SLOW_MOVING', 'NON_MOVING'] as const;
+
+interface StockAgingBucket {
+  key: 'd0_30' | 'd31_60' | 'd61_90' | 'd90_plus';
+  label: string;
+  value: number;
+  count: number;
+  missingValueCount: number;
+  neverSoldCount: number;
+  color: string;
 }
 
 function niceRoundStep(span: number): number {
@@ -267,33 +288,43 @@ const SalesPurchaseTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }
 
 const StuckStockTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
   if (!active || !payload || payload.length === 0) return null;
-  const row = payload[0]?.payload as
-    | { label?: string; value?: number; count?: number; color?: string }
-    | undefined;
+  const row = payload[0]?.payload as Partial<StockAgingBucket> | undefined;
   if (!row) return null;
 
+  const missingVal = row.missingValueCount ?? 0;
+  const neverSold = row.neverSoldCount ?? 0;
+
   return (
-    <div className="bg-surface border border-line rounded-md px-3 py-2 shadow-sm min-w-[205px]">
+    <div className="bg-surface border border-line rounded-md px-3 py-2 shadow-sm min-w-[215px]">
       <div className="flex items-center gap-2 font-label text-[12px] font-semibold text-ink mb-1">
         <span
           className="w-2.5 h-2.5 rounded-[2px] inline-block shrink-0"
-          style={{ backgroundColor: row.color || SLOW_AMBER }}
+          style={{ backgroundColor: row.color || PURCHASE_GREY }}
         />
-        <span>{row.label || ''}</span>
+        <span>{row.label || ''} since last sale</span>
       </div>
       <div className="flex flex-col gap-1 font-mono text-[12px] tabular-nums">
         <div className="flex items-center justify-between gap-4">
           <span className="font-body text-ink-muted">Stock value</span>
-          <span className="text-ink font-semibold">{formatWholeINR(row.value)}</span>
+          <span className="text-ink font-semibold">
+            {missingVal > 0 && missingVal === (row.count ?? 0) ? '—' : formatWholeINR(row.value)}
+          </span>
         </div>
         <div className="flex items-center justify-between gap-4">
           <span className="font-body text-ink-muted">Products</span>
           <span className="text-ink">{(row.count ?? 0).toLocaleString('en-IN')}</span>
         </div>
       </div>
-      <div className="font-body text-[11px] text-ink-subtle pt-1 mt-1 border-t border-line">
-        A product can appear in more than one group.
-      </div>
+      {(missingVal > 0 || neverSold > 0) && (
+        <div className="font-body text-[11px] text-ink-subtle pt-1 mt-1 border-t border-line flex flex-col gap-0.5">
+          {neverSold > 0 && (
+            <span>{neverSold.toLocaleString('en-IN')} with zero sales across full history</span>
+          )}
+          {missingVal > 0 && (
+            <span>{missingVal.toLocaleString('en-IN')} missing stock valuation</span>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -331,6 +362,8 @@ export const InsightsPage: React.FC = () => {
 
   const [analytics, setAnalytics] = useState<LatestAnalyticsResponse | null>(null);
   const [productsFallback, setProductsFallback] = useState<ProductAnalyticsItem[]>([]);
+  const [productsTruncated, setProductsTruncated] = useState(false);
+  const [productsLoadFailed, setProductsLoadFailed] = useState(false);
   const [riskSummary, setRiskSummary] = useState<RiskLatestResponse | null>(null);
   const [reorderSummary, setReorderSummary] = useState<ReorderLatestResponse | null>(null);
 
@@ -353,6 +386,8 @@ export const InsightsPage: React.FC = () => {
     if (!isAuthenticated || !getStoredTokens()) {
       setAnalytics(null);
       setProductsFallback([]);
+      setProductsTruncated(false);
+      setProductsLoadFailed(false);
       setRiskSummary(null);
       setReorderSummary(null);
       return;
@@ -365,29 +400,47 @@ export const InsightsPage: React.FC = () => {
       setAnalytics(latest);
       if (!latest.has_analysis || !latest.analysis_id) {
         setProductsFallback([]);
+        setProductsTruncated(false);
+        setProductsLoadFailed(false);
         setRiskSummary(null);
         setReorderSummary(null);
         return;
       }
 
-      const needsProductFallback =
-        !latest.highlights?.top_selling_by_value || latest.highlights.top_selling_by_value.length === 0;
-
-      const [riskSettled, reorderSettled, prodSettled] = await Promise.allSettled([
-        getLatestRiskSummaryApi(latest.analysis_id),
-        getReorderSummaryApi(latest.analysis_id),
-        needsProductFallback
-          ? getProductPerformanceApi({ limit: 1000, analysis_id: latest.analysis_id })
-          : Promise.resolve(null),
+      const analysisId = latest.analysis_id;
+      const [riskSettled, reorderSettled, ...movementSettled] = await Promise.allSettled([
+        getLatestRiskSummaryApi(analysisId),
+        getReorderSummaryApi(analysisId),
+        ...MOVEMENT_CLASSES.map((movement) =>
+          getProductPerformanceApi({ movement, limit: 1000, analysis_id: analysisId }),
+        ),
       ]);
 
       setRiskSummary(riskSettled.status === 'fulfilled' ? riskSettled.value : null);
       setReorderSummary(reorderSettled.status === 'fulfilled' ? reorderSettled.value : null);
-      if (prodSettled.status === 'fulfilled' && prodSettled.value) {
-        setProductsFallback(prodSettled.value.products || []);
-      } else {
-        setProductsFallback([]);
+
+      const byId = new Map<number, ProductAnalyticsItem>();
+      let anyTruncated = false;
+      let anyFailed = false;
+      for (const settled of movementSettled) {
+        if (settled.status !== 'fulfilled') {
+          anyFailed = true;
+          continue;
+        }
+        const payload = settled.value;
+        const rows = payload.products || [];
+        if (typeof payload.total === 'number' && payload.total > rows.length) {
+          anyTruncated = true;
+        }
+        for (const item of rows) {
+          if (!byId.has(item.product_id)) {
+            byId.set(item.product_id, item);
+          }
+        }
       }
+      setProductsFallback(Array.from(byId.values()));
+      setProductsTruncated(anyTruncated);
+      setProductsLoadFailed(anyFailed);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load insights.');
     } finally {
@@ -647,86 +700,193 @@ export const InsightsPage: React.FC = () => {
     return `${label} generated ${formatWholeINR(topSum)}`;
   }, [top10Products, summary?.total_sales_value]);
 
-  // --- 4. Stuck stock (overlapping buckets displayed separately, never summed together) ---
-  const stuckStockData = useMemo(() => {
-    if (!risk) return [];
-    const diag = risk.overlapping_diagnostics;
-    return [
+  // --- 4. Stuck stock: positive stock value by days since last sale (mutually exclusive buckets) ---
+  const stockAsOfDate =
+    riskSummary?.as_of_date || summary?.stock_snapshot_date || summary?.sales_end_date || null;
+
+  const stockAging = useMemo(() => {
+    const buckets: StockAgingBucket[] = [
       {
-        key: 'excess',
-        label: 'Excess stock',
-        value: Math.max(0, diag.total_excess_value ?? 0),
-        count: diag.excess_stock_products ?? 0,
+        key: 'd0_30',
+        label: '0-30 days',
+        value: 0,
+        count: 0,
+        missingValueCount: 0,
+        neverSoldCount: 0,
+        color: PURCHASE_GREY,
+      },
+      {
+        key: 'd31_60',
+        label: '31-60 days',
+        value: 0,
+        count: 0,
+        missingValueCount: 0,
+        neverSoldCount: 0,
+        color: PURCHASE_GREY,
+      },
+      {
+        key: 'd61_90',
+        label: '61-90 days',
+        value: 0,
+        count: 0,
+        missingValueCount: 0,
+        neverSoldCount: 0,
         color: EXCESS_AMBER,
       },
       {
-        key: 'slow',
-        label: 'Slow-moving',
-        value: Math.max(0, diag.slow_moving_stock_value ?? 0),
-        count: diag.slow_moving_products ?? 0,
-        color: SLOW_AMBER,
-      },
-      {
-        key: 'dead',
-        label: 'Dead stock',
-        value: Math.max(0, diag.dead_stock_value ?? 0),
-        count: diag.dead_stock_products ?? 0,
+        key: 'd90_plus',
+        label: '90+ days',
+        value: 0,
+        count: 0,
+        missingValueCount: 0,
+        neverSoldCount: 0,
         color: DEAD_RED,
       },
     ];
-  }, [risk]);
 
-  const hasAnyStuckStock = stuckStockData.some((d) => d.value > 0 || d.count > 0);
-  const hasStuckValue = stuckStockData.some((d) => d.value > 0);
+    if (!stockAsOfDate || productsFallback.length === 0 || productsTruncated || productsLoadFailed) {
+      return {
+        buckets,
+        totalProducts: 0,
+        totalMissingValue: 0,
+        unknownAgeCount: 0,
+        hasAnyValue: false,
+      };
+    }
+
+    const historyDays = summary?.sales_start_date
+      ? diffUtcDays(stockAsOfDate, summary.sales_start_date)
+      : null;
+    let totalProducts = 0;
+    let totalMissingValue = 0;
+    let unknownAgeCount = 0;
+
+    for (const p of productsFallback) {
+      // Ignore zero, negative, or missing stock
+      if (typeof p.current_stock !== 'number' || !Number.isFinite(p.current_stock) || p.current_stock <= 0) {
+        continue;
+      }
+
+      let bucketIdx: number | null = null;
+      let isNeverSold = false;
+      if (p.last_sale_date) {
+        const rawDays = diffUtcDays(stockAsOfDate, p.last_sale_date);
+        if (rawDays !== null) {
+          const days = Math.max(0, rawDays);
+          if (days <= 30) bucketIdx = 0;
+          else if (days <= 60) bucketIdx = 1;
+          else if (days <= 90) bucketIdx = 2;
+          else bucketIdx = 3;
+        }
+      } else if (historyDays !== null && historyDays > 90) {
+        bucketIdx = 3;
+        isNeverSold = true;
+      }
+
+      if (bucketIdx === null) {
+        unknownAgeCount += 1;
+        continue;
+      }
+
+      const bucket = buckets[bucketIdx];
+      bucket.count += 1;
+      totalProducts += 1;
+      if (isNeverSold) {
+        bucket.neverSoldCount += 1;
+      }
+
+      if (typeof p.stock_value === 'number' && Number.isFinite(p.stock_value)) {
+        bucket.value += Math.max(0, p.stock_value);
+      } else {
+        bucket.missingValueCount += 1;
+        totalMissingValue += 1;
+      }
+    }
+
+    return {
+      buckets,
+      totalProducts,
+      totalMissingValue,
+      unknownAgeCount,
+      hasAnyValue: buckets.some((b) => b.value > 0),
+    };
+  }, [stockAsOfDate, productsFallback, productsTruncated, productsLoadFailed, summary?.sales_start_date]);
+
+  const stuckStockData = stockAging.buckets;
+  const hasAnyStuckStock = stockAging.totalProducts > 0;
+  const hasStuckValue = stockAging.hasAnyValue;
+  const bucket90Plus = stuckStockData[3];
 
   const stuckStockFinding = useMemo(() => {
-    if (!risk) {
-      return 'Run stock analysis to check stuck stock';
+    if (!stockAsOfDate || productsFallback.length === 0) {
+      return 'No stock aging data available yet';
+    }
+    if (productsTruncated || productsLoadFailed) {
+      return 'Unable to load all products for stock aging';
     }
     if (!hasAnyStuckStock) {
-      return 'No excess, slow-moving, or dead stock found';
+      return 'No positive stock with sale-date history found';
     }
-    if (!hasStuckValue) {
-      const largestByCount = [...stuckStockData].sort((a, b) => b.count - a.count)[0];
-      return `${largestByCount.label} affects the most items (${largestByCount.count.toLocaleString('en-IN')} products)`;
+    if (bucket90Plus.value > 0) {
+      return `${formatWholeINR(bucket90Plus.value)} has not sold for 90+ days`;
     }
-    const largest = [...stuckStockData].sort((a, b) => b.value - a.value)[0];
-    return `${largest.label} ties up the most: ${formatWholeINR(largest.value)} (${largest.count.toLocaleString('en-IN')} products)`;
-  }, [risk, hasAnyStuckStock, hasStuckValue, stuckStockData]);
+    if (bucket90Plus.count > 0 && bucket90Plus.missingValueCount === bucket90Plus.count) {
+      return `${bucket90Plus.count.toLocaleString('en-IN')} products haven't sold for 90+ days (value missing)`;
+    }
+    return 'No stock older than 90 days without a sale';
+  }, [
+    stockAsOfDate,
+    productsFallback.length,
+    productsTruncated,
+    productsLoadFailed,
+    hasAnyStuckStock,
+    bucket90Plus,
+  ]);
 
-  const stuckRightMargin = useMemo(() => {
-    const maxChars = stuckStockData.reduce(
-      (max, row) => Math.max(max, formatStuckBarText(row, hasStuckValue).length),
-      0,
-    );
-    return Math.max(210, Math.ceil(maxChars * 7.6) + 28);
-  }, [stuckStockData, hasStuckValue]);
-
-  const renderStuckBarLabel = useCallback(
-    (props: PointLabelProps & { width?: string | number; height?: string | number }) => {
-      const { x, y, width, height, index } = props;
+  const renderStuckColumnLabel = useCallback(
+    (props: PointLabelProps & { width?: string | number }) => {
+      const { x, y, width, index } = props;
       if (typeof index !== 'number') return <g />;
       const row = stuckStockData[index];
       if (!row) return <g />;
       const numX = Number(x);
       const numY = Number(y);
       const numW = Number(width);
-      const numH = Number(height);
-      if (!Number.isFinite(numX) || !Number.isFinite(numY) || !Number.isFinite(numW) || !Number.isFinite(numH)) {
+      if (!Number.isFinite(numX) || !Number.isFinite(numY) || !Number.isFinite(numW)) {
         return <g />;
       }
-      const text = formatStuckBarText(row, hasStuckValue);
+      const cx = numX + numW / 2;
+      const valueText =
+        row.count > 0 && row.missingValueCount === row.count
+          ? '—'
+          : hasStuckValue
+            ? formatCompactINR(row.value, '₹0')
+            : '₹0';
+      const countText = `${row.count.toLocaleString('en-IN')} ${row.count === 1 ? 'product' : 'products'}`;
       return (
-        <text
-          x={numX + numW + 8}
-          y={numY + numH / 2 + 4}
-          textAnchor="start"
-          fill={LABEL_INK}
-          fontSize={11.5}
-          fontFamily="JetBrains Mono, monospace"
-        >
-          {text}
-        </text>
+        <g>
+          <text
+            x={cx}
+            y={numY - 20}
+            textAnchor="middle"
+            fill={LABEL_INK}
+            fontSize={11.5}
+            fontWeight={600}
+            fontFamily="JetBrains Mono, monospace"
+          >
+            {valueText}
+          </text>
+          <text
+            x={cx}
+            y={numY - 6}
+            textAnchor="middle"
+            fill={AXIS_INK}
+            fontSize={11}
+            fontFamily="Public Sans, sans-serif"
+          >
+            {countText}
+          </text>
+        </g>
       );
     },
     [stuckStockData, hasStuckValue],
@@ -743,7 +903,6 @@ export const InsightsPage: React.FC = () => {
   );
   const excessCount = risk?.overlapping_diagnostics.excess_stock_products ?? 0;
   const slowCount = risk?.overlapping_diagnostics.slow_moving_products ?? 0;
-  const deadCount = risk?.overlapping_diagnostics.dead_stock_products ?? 0;
 
   useEffect(() => {
     if (prefersReducedMotion) {
@@ -1344,7 +1503,7 @@ export const InsightsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 4. Stuck stock (160px high, thin bars with value and product count labels at bar end) */}
+      {/* 4. Stuck stock (220px column chart: positive stock value by days since last sale) */}
       <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
         <header className="flex flex-col gap-0.5 min-w-0">
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Stuck stock</span>
@@ -1354,10 +1513,17 @@ export const InsightsPage: React.FC = () => {
           >
             {stuckStockFinding}
           </h2>
-          {risk && (
+          {hasAnyStuckStock && (
             <p className="font-body text-body-sm text-ink-muted tabular-nums">
-              {excessCount.toLocaleString('en-IN')} excess · {slowCount.toLocaleString('en-IN')} slow-moving ·{' '}
-              {deadCount.toLocaleString('en-IN')} dead stock ·{' '}
+              {stockAging.totalProducts.toLocaleString('en-IN')} products with positive stock
+              {stockAsOfDate ? ` as of ${formatShortDate(stockAsOfDate) ?? stockAsOfDate}` : ''}
+              {stockAging.totalMissingValue > 0
+                ? ` · ${stockAging.totalMissingValue.toLocaleString('en-IN')} missing value`
+                : ''}
+              {stockAging.unknownAgeCount > 0
+                ? ` · ${stockAging.unknownAgeCount.toLocaleString('en-IN')} unaged (short history)`
+                : ''}
+              {' · '}
               <button
                 type="button"
                 onClick={() => {
@@ -1377,54 +1543,61 @@ export const InsightsPage: React.FC = () => {
           )}
         </header>
 
-        {!risk ? (
+        {!stockAsOfDate || productsFallback.length === 0 ? (
           <CardEmptyState
             icon="inventory_2"
-            title="Stock analysis not run yet"
-            body="Run stock analysis to check excess, slow-moving, and dead stock values."
-            heightClass="h-[160px]"
+            title={risk ? 'No stock snapshot data available' : 'Stock analysis not run yet'}
+            body="Upload a stock snapshot and sales history to group positive stock by days since last sale."
+            heightClass="h-[220px]"
             action={
-              <button
-                type="button"
-                disabled={runningRisk}
-                onClick={() => void handleRunRiskAnalysis()}
-                className="btn-tactile mt-1 px-3.5 py-1.5 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                {runningRisk ? 'Calculating…' : 'Run Stock Analysis'}
-              </button>
+              !risk ? (
+                <button
+                  type="button"
+                  disabled={runningRisk}
+                  onClick={() => void handleRunRiskAnalysis()}
+                  className="btn-tactile mt-1 px-3.5 py-1.5 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {runningRisk ? 'Calculating…' : 'Run Stock Analysis'}
+                </button>
+              ) : undefined
             }
+          />
+        ) : productsTruncated || productsLoadFailed ? (
+          <CardEmptyState
+            icon="warning"
+            title="Incomplete product data for stock aging"
+            body="The products API returned a capped or partial response (1,000 limit per movement class with no offset pagination), so aging totals are hidden instead of estimated."
+            heightClass="h-[220px]"
           />
         ) : !hasAnyStuckStock ? (
           <CardEmptyState
             icon="check_circle"
-            title="No stuck stock flagged"
-            body="None of your evaluated products are currently marked as excess, slow-moving, or dead stock."
-            heightClass="h-[160px]"
+            title="No positive stock to age"
+            body="Products with zero or negative stock are excluded. No positive-stock products have enough sale-date history yet."
+            heightClass="h-[220px]"
           />
         ) : (
-          <div className="w-full h-[160px] min-w-0">
+          <div className="w-full h-[220px] min-w-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <BarChart
                 data={stuckStockData}
-                layout="vertical"
-                margin={{ top: 6, right: stuckRightMargin, left: 4, bottom: 4 }}
-                barCategoryGap="36%"
+                margin={{ top: 44, right: 16, left: 4, bottom: 4 }}
+                barCategoryGap="28%"
               >
-                <CartesianGrid horizontal={false} stroke={GRID_LINE} strokeDasharray="3 3" />
+                <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
-                  type="number"
+                  dataKey="label"
                   axisLine={{ stroke: '#CFCBC3' }}
+                  tickLine={false}
+                  tick={{ fill: LABEL_INK, fontSize: 12, fontFamily: 'Public Sans, sans-serif' }}
+                  dy={6}
+                />
+                <YAxis
+                  axisLine={false}
                   tickLine={false}
                   tickFormatter={(v: number) => (hasStuckValue ? formatAxisINR(v) : `${Math.round(v)}`)}
                   tick={{ fill: AXIS_INK, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="label"
-                  axisLine={false}
-                  tickLine={false}
-                  width={110}
-                  tick={{ fill: LABEL_INK, fontSize: 12.5, fontFamily: 'Public Sans, sans-serif' }}
+                  width={62}
                 />
                 <Tooltip
                   cursor={BAR_TOOLTIP_CURSOR}
@@ -1433,9 +1606,9 @@ export const InsightsPage: React.FC = () => {
                 <Bar
                   dataKey={hasStuckValue ? 'value' : 'count'}
                   name={hasStuckValue ? 'Stock value' : 'Products'}
-                  radius={[0, 2, 2, 0]}
-                  barSize={14}
-                  label={renderStuckBarLabel}
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={76}
+                  label={renderStuckColumnLabel}
                   isAnimationActive={chartAnimActive}
                   animationDuration={600}
                   animationEasing="ease-out"
