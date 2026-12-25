@@ -1,49 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  type DemandForecastItem,
-  type ExcessStockItem,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
   type LatestAnalyticsResponse,
-  type ModelComparisonResponse,
-  type MonthlyTrendPoint,
   type ProductAnalyticsItem,
   type RiskLatestResponse,
-  type SlowDeadStockItem,
-  type StockoutRiskItem,
-  getDeadStockApi,
-  getDemandForecastsApi,
-  getExcessStockApi,
   getLatestAnalyticsApi,
   getLatestRiskSummaryApi,
-  getProductModelComparisonApi,
   getProductPerformanceApi,
-  getSlowMovingApi,
-  getStockoutRisksApi,
   runAnalyticsApi,
   runRiskAnalysisApi,
 } from '../api/analytics';
 import { getStoredTokens } from '../api/client';
-import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { EditorialSelect, type EditorialSelectOption } from '../components/EditorialSelect';
 import { useCompass } from '../context/CompassContext';
-import { formatAxisINR, formatCompactINR, formatQuantity } from '../utils/formatters';
+import { formatAxisINR, formatQuantity } from '../utils/formatters';
 
-type InsightTab = 'overview' | 'forecast' | 'sales' | 'purchase' | 'stock' | 'risks';
 type PeriodKey = '3m' | '6m' | '12m' | '24m' | 'all';
-type MetricMode = 'value' | 'units';
-type RiskSubTab = 'stockouts' | 'excess' | 'slow' | 'dead';
 
-// Consistent semantic chart palette
-const SALES_COLOR = '#0F766E';
-const PURCHASE_COLOR = '#9CA3AF';
-const MEDIUM_TEAL = '#2DD4BF';
-const WARN_AMBER = '#B45309';
-const HIGH_AMBER = '#D97706';
-const DANGER_RED = '#B91C1C';
-const INK_CHECK = '#141417';
-const SLATE_MED = '#64748B';
-const OK_GREEN = '#15803D';
-const NEUTRAL_GREY = '#9CA3AF';
-const LIGHT_GREY = '#D4D4D8';
+// Consistent palette from the existing repo
+const SALES_TEAL = '#0F766E';
+const SALES_TEAL_SOFT = '#CCFBF1';
+const PURCHASE_GREY = '#9CA3AF';
+const EXCESS_AMBER = '#D97706';
+const SLOW_AMBER = '#B45309';
+const DEAD_RED = '#B91C1C';
+const GRID_LINE = '#E6E4DF';
+const AXIS_INK = '#71717A';
+const LABEL_INK = '#141417';
 
 function formatWholeINR(value: number | null | undefined, fallback = '—'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
@@ -58,9 +50,9 @@ function formatCompactUnits(value: number): string {
   if (!Number.isFinite(value) || value === 0) return '0';
   const abs = Math.abs(value);
   const sign = value < 0 ? '-' : '';
-  if (abs >= 10000000) return `${sign}${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `${sign}${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 1000) return `${sign}${(abs / 1000).toFixed(1)}k`;
+  if (abs >= 10_000_000) return `${sign}${(abs / 10_000_000).toFixed(1)}Cr`;
+  if (abs >= 100_000) return `${sign}${(abs / 100_000).toFixed(1)}L`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}k`;
   return `${sign}${Math.round(abs)}`;
 }
 
@@ -71,958 +63,248 @@ function formatShortDate(iso: string | null | undefined): string | null {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function riskBadgeClass(level: string): string {
-  switch ((level || '').toUpperCase()) {
-    case 'CRITICAL':
-      return 'bg-danger-soft text-danger';
-    case 'HIGH':
-    case 'EXCESS':
-    case 'SLOW_MOVING':
-    case 'DEAD_STOCK':
-      return 'bg-warn-soft text-warn';
-    case 'MEDIUM':
-      return 'bg-surface-muted border border-line text-ink';
-    case 'LOW':
-      return 'bg-accent-soft text-ok';
-    default:
-      return 'bg-rail text-ink-muted';
+function formatMonthLabel(iso: string | null | undefined): string {
+  if (!iso) return 'Next period';
+  const match = /^(\d{4})-(\d{2})/.exec(iso.trim());
+  if (match) {
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+    }
   }
+  const parsed = new Date(iso);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+  }
+  return iso;
 }
 
-interface DonutSegment {
-  key: string;
-  label: string;
-  count: number;
-  color: string;
+function truncateAxisLabel(value: string, maxLen = 26): string {
+  const clean = (value || '').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
-interface DonutCardProps {
-  title: string;
-  subtitle: string;
-  centerLabel: string;
-  segments: DonutSegment[];
-  caption?: string;
-  emptyIcon: string;
-  emptyTitle: string;
-  emptyBody: string;
-  emptyAction?: React.ReactNode;
-  setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
-}
-
-const DonutCard: React.FC<DonutCardProps> = ({
-  title,
-  subtitle,
-  centerLabel,
-  segments,
-  caption,
-  emptyIcon,
-  emptyTitle,
-  emptyBody,
-  emptyAction,
-  setTooltip,
-}) => {
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const total = segments.reduce((s, seg) => s + seg.count, 0);
-  const radius = 56;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-  const arcs = segments.map((seg) => {
-    const sharePct = total > 0 ? (seg.count / total) * 100 : 0;
-    const len = total > 0 ? (seg.count / total) * circumference : 0;
-    const item = { ...seg, sharePct, len, offset };
-    offset -= len;
-    return item;
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    setReduced(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
+
+  return reduced;
+}
+
+interface CustomTooltipPayloadItem {
+  name?: string;
+  value?: number;
+  dataKey?: string;
+  color?: string;
+  payload?: Record<string, unknown>;
+}
+
+interface MinimalTooltipProps {
+  active?: boolean;
+  payload?: CustomTooltipPayloadItem[];
+  label?: string;
+}
+
+const DemandTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload as
+    | {
+        fullLabel?: string;
+        actualQty?: number | null;
+        forecastQty?: number | null;
+        isForecast?: boolean;
+        totalProducts?: number;
+        forecastProducts?: number;
+      }
+    | undefined;
+  if (!row) return null;
+
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
-      <div className="flex items-baseline justify-between gap-2 min-w-0">
-        <h2 className="font-display text-section-title text-ink truncate">{title}</h2>
-        <span className="font-body text-body-sm text-ink-muted whitespace-nowrap shrink-0">{subtitle}</span>
+    <div className="bg-surface border border-line rounded-md px-3.5 py-2.5 shadow-sm max-w-[260px]">
+      <div className="font-label text-[12.5px] font-semibold text-ink mb-1">
+        {row.fullLabel || ''}
       </div>
-
-      {total === 0 ? (
-        <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
-          <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
-            {emptyIcon}
-          </span>
-          <div className="font-label text-label-md text-ink">{emptyTitle}</div>
-          <p className="font-body text-body-sm text-ink-muted max-w-xs">{emptyBody}</p>
-          {emptyAction}
-        </div>
-      ) : (
-        <div className="flex-1 flex flex-col sm:flex-row items-center gap-7 min-w-0 py-1">
-          <div className="relative w-44 h-44 shrink-0">
-            <svg
-              viewBox="0 0 156 156"
-              className="w-full h-full -rotate-90"
-              role="img"
-              aria-label={title}
-            >
-              <circle cx="78" cy="78" r={radius} fill="none" stroke="#F2F0EC" strokeWidth="20" />
-              {arcs.map((arc) =>
-                arc.len > 0 ? (
-                  <circle
-                    key={arc.key}
-                    cx="78"
-                    cy="78"
-                    r={radius}
-                    fill="none"
-                    stroke={arc.color}
-                    strokeWidth={hoveredKey === arc.key ? 22 : 20}
-                    strokeDasharray={`${arc.len} ${circumference}`}
-                    strokeDashoffset={arc.offset}
-                    opacity={hoveredKey === null || hoveredKey === arc.key ? 1 : 0.4}
-                    className="transition-all duration-150 cursor-pointer"
-                    onMouseEnter={(e) => {
-                      setHoveredKey(arc.key);
-                      setTooltip({
-                        title: arc.label,
-                        subtitle: `${arc.sharePct.toFixed(1)}%`,
-                        x: e.clientX,
-                        y: e.clientY,
-                        rows: [
-                          {
-                            label: 'Products',
-                            value: arc.count.toLocaleString('en-IN'),
-                            dotColor: arc.color,
-                            highlight: true,
-                          },
-                        ],
-                      });
-                    }}
-                    onMouseMove={(e) =>
-                      setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                    }
-                    onMouseLeave={() => {
-                      setHoveredKey(null);
-                      setTooltip(null);
-                    }}
-                  />
-                ) : null,
-              )}
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="font-mono text-kpi font-semibold text-ink tabular-nums leading-tight">
-                {total.toLocaleString('en-IN')}
-              </span>
-              <span className="font-body text-[12px] text-ink-muted leading-tight">{centerLabel}</span>
-            </div>
+      {row.isForecast ? (
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center justify-between gap-4 font-mono text-[12.5px] text-ink tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
+              <span
+                className="w-2.5 h-2.5 rounded-[2px] border border-dashed inline-block shrink-0"
+                style={{ backgroundColor: SALES_TEAL_SOFT, borderColor: SALES_TEAL }}
+              />
+              Forecast
+            </span>
+            <span className="font-semibold">
+              {formatQuantity(Math.round(row.forecastQty ?? 0), 'units')}
+            </span>
           </div>
-
-          <ul className="w-full flex-1 min-w-0 flex flex-col gap-2.5">
-            {arcs.map((seg) => (
-              <li
-                key={seg.key}
-                onMouseEnter={(e) => {
-                  setHoveredKey(seg.key);
-                  setTooltip({
-                    title: seg.label,
-                    subtitle: `${seg.sharePct.toFixed(1)}%`,
-                    x: e.clientX,
-                    y: e.clientY,
-                    rows: [
-                      {
-                        label: 'Products',
-                        value: seg.count.toLocaleString('en-IN'),
-                        dotColor: seg.color,
-                        highlight: true,
-                      },
-                    ],
-                  });
-                }}
-                onMouseMove={(e) =>
-                  setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                }
-                onMouseLeave={() => {
-                  setHoveredKey(null);
-                  setTooltip(null);
-                }}
-                className={`flex items-center justify-between gap-2 rounded px-1.5 py-1 transition-colors cursor-default ${
-                  hoveredKey === seg.key ? 'bg-surface-muted' : ''
-                }`}
-              >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: seg.color }}
-                  />
-                  <span className="font-label text-label-sm text-ink truncate">{seg.label}</span>
-                </span>
-                <span className="inline-flex items-baseline gap-2.5 shrink-0 tabular-nums font-mono text-[12px]">
-                  <span className="text-ink font-medium">{seg.count.toLocaleString('en-IN')}</span>
-                  <span className="text-ink-muted w-11 text-right">{seg.sharePct.toFixed(1)}%</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {caption && total > 0 && (
-        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
-          {caption}
-        </p>
-      )}
-    </section>
-  );
-};
-
-interface HorizontalBarItem {
-  key: string;
-  label: string;
-  value: number;
-  displayValue: string;
-  subValue?: string;
-}
-
-interface HorizontalBarCardProps {
-  title: string;
-  subtitle: string;
-  items: HorizontalBarItem[];
-  caption?: string;
-  barColor?: string;
-  headerRight?: React.ReactNode;
-  emptyIcon: string;
-  emptyTitle: string;
-  emptyBody: string;
-  setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
-}
-
-const HorizontalBarCard: React.FC<HorizontalBarCardProps> = ({
-  title,
-  subtitle,
-  items,
-  caption,
-  barColor = SALES_COLOR,
-  headerRight,
-  emptyIcon,
-  emptyTitle,
-  emptyBody,
-  setTooltip,
-}) => {
-  const maxVal = Math.max(1, ...items.map((i) => i.value));
-
-  return (
-    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
-      <header className="flex flex-wrap items-start justify-between gap-2 min-w-0">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <h2 className="font-display text-section-title text-ink truncate">{title}</h2>
-          <p className="font-body text-body-sm text-ink-muted">{subtitle}</p>
-        </div>
-        {headerRight}
-      </header>
-
-      {items.length === 0 ? (
-        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
-          <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
-            {emptyIcon}
-          </span>
-          <div className="font-label text-label-md text-ink">{emptyTitle}</div>
-          <p className="font-body text-body-sm text-ink-muted max-w-xs">{emptyBody}</p>
+          <div className="font-body text-[11.5px] text-ink-subtle pt-0.5">
+            Based on past sales · {(row.forecastProducts ?? 0).toLocaleString('en-IN')} products
+          </div>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col justify-center gap-3.5 min-w-0">
-          {items.map((item, idx) => {
-            const pct = Math.max(3, Math.round((item.value / maxVal) * 100));
-            return (
-              <div
-                key={item.key}
-                className="flex flex-col gap-1 group cursor-default min-w-0"
-                onMouseEnter={(e) =>
-                  setTooltip({
-                    title: item.label,
-                    subtitle: `#${idx + 1}`,
-                    x: e.clientX,
-                    y: e.clientY,
-                    rows: [
-                      {
-                        label: 'Value',
-                        value: item.displayValue,
-                        dotColor: barColor,
-                        highlight: true,
-                      },
-                      ...(item.subValue ? [{ label: 'Detail', value: item.subValue }] : []),
-                    ],
-                  })
-                }
-                onMouseMove={(e) =>
-                  setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                }
-                onMouseLeave={() => setTooltip(null)}
-              >
-                <div className="flex items-baseline justify-between gap-3 min-w-0">
-                  <span className="font-label text-label-sm text-ink truncate" title={item.label}>
-                    {item.label}
-                  </span>
-                  <span className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0">
-                    {item.displayValue}
-                  </span>
-                </div>
-                <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
-                  <div
-                    className="h-full rounded-[2px] transition-opacity"
-                    style={{
-                      width: `${pct}%`,
-                      backgroundColor: barColor,
-                      opacity: idx === 0 ? 1 : 0.78,
-                    }}
-                  />
-                </div>
-              </div>
-            );
-          })}
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center justify-between gap-4 font-mono text-[12.5px] text-ink tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
+              <span
+                className="w-2.5 h-2.5 rounded-[2px] inline-block shrink-0"
+                style={{ backgroundColor: SALES_TEAL }}
+              />
+              Actual sold
+            </span>
+            <span className="font-semibold">
+              {formatQuantity(Math.round(row.actualQty ?? 0), 'units')}
+            </span>
+          </div>
+          {(row.totalProducts ?? 0) > 0 && (
+            <div className="font-body text-[11.5px] text-ink-subtle pt-0.5">
+              All {(row.totalProducts ?? 0).toLocaleString('en-IN')} products
+            </div>
+          )}
         </div>
       )}
-
-      {caption && items.length > 0 && (
-        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
-          {caption}
-        </p>
-      )}
-    </section>
+    </div>
   );
 };
 
-interface ActualAndForecastCardProps {
-  trends: MonthlyTrendPoint[];
-  totalProductsCount: number;
-  forecastDate: string | null | undefined;
-  predictedQty: number | null;
-  forecastedSkuCount: number;
-  caption: string;
-  setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
-}
-
-/**
- * Actual monthly demand covers all products from monthly_trends, whereas the
- * next-period forecast covers only forecasted SKUs. Per scope alignment rules,
- * the two are NOT joined into one line; the forecast is rendered separately.
- */
-const ActualAndForecastCard: React.FC<ActualAndForecastCardProps> = ({
-  trends,
-  totalProductsCount,
-  forecastDate,
-  predictedQty,
-  forecastedSkuCount,
-  caption,
-  setTooltip,
-}) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const hasForecast = Boolean(forecastDate && predictedQty !== null && Number.isFinite(predictedQty));
-
-  const svgW = 600;
-  const svgH = 264;
-  const padLeft = 52;
-  const padRight = 22;
-  const padTop = 22;
-  const padBottom = 220;
-  const plotW = svgW - padLeft - padRight;
-  const plotH = padBottom - padTop;
-
-  const maxQty = Math.max(1, ...trends.map((m) => m.sales_quantity || 0));
-  const scaleMax = maxQty * 1.18;
-  const count = Math.max(trends.length - 1, 1);
-
-  const coords = trends.map((m, i) => ({
-    key: m.month,
-    label: trends.length > 7 ? m.short_label : m.label,
-    fullLabel: m.label,
-    qty: m.sales_quantity || 0,
-    x: trends.length === 1 ? padLeft + plotW / 2 : Math.round(padLeft + 18 + (i / count) * (plotW - 36)),
-    y: Math.round(padBottom - ((m.sales_quantity || 0) / scaleMax) * plotH),
-  }));
-
-  const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
-  const area =
-    coords.length >= 2
-      ? `${polyline} ${coords[coords.length - 1].x},${padBottom} ${coords[0].x},${padBottom}`
-      : '';
-  const hitW = coords.length > 1 ? Math.max(36, Math.floor(plotW / coords.length)) : 100;
+const SalesPurchaseTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload as
+    | { fullLabel?: string; salesValue?: number; purchaseValue?: number }
+    | undefined;
+  if (!row) return null;
+  const sales = row.salesValue ?? 0;
+  const purchases = row.purchaseValue ?? 0;
+  const diff = sales - purchases;
 
   return (
-    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <h2 className="font-display text-section-title text-ink truncate">Actual vs Forecast Demand</h2>
-          <p className="font-body text-body-sm text-ink-muted">
-            All {totalProductsCount.toLocaleString('en-IN')} products · monthly units sold
-          </p>
+    <div className="bg-surface border border-line rounded-md px-3.5 py-2.5 shadow-sm min-w-[205px]">
+      <div className="font-label text-[12.5px] font-semibold text-ink mb-1.5">
+        {row.fullLabel || ''}
+      </div>
+      <div className="flex flex-col gap-1 font-mono text-[12px] tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
+            <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: SALES_TEAL }} />
+            Sales
+          </span>
+          <span className="text-ink font-semibold">{formatWholeINR(sales)}</span>
         </div>
-        {hasForecast && (
-          <div className="px-3 py-1.5 rounded-md border border-line bg-surface-muted flex flex-col items-end shrink-0">
-            <span className="font-label text-[11px] text-ink-muted whitespace-nowrap">
-              Next Forecast ({forecastDate})
-            </span>
-            <span className="font-mono text-label-md font-semibold text-ink tabular-nums whitespace-nowrap">
-              {Math.round(predictedQty as number).toLocaleString('en-IN')} units
-            </span>
-            <span className="font-body text-[11px] text-ink-subtle whitespace-nowrap">
-              {forecastedSkuCount.toLocaleString('en-IN')} forecasted SKUs only
-            </span>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
+            <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: PURCHASE_GREY }} />
+            Purchases
+          </span>
+          <span className="text-ink">{formatWholeINR(purchases)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-t border-line pt-1 mt-0.5 text-ink-muted">
+          <span className="font-body">Difference</span>
+          <span className="text-ink">
+            {diff >= 0 ? '+' : ''}
+            {formatWholeINR(diff)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const TopProductsTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload as
+    | { name?: string; salesValue?: number; unitsSold?: number; unit?: string | null; sharePct?: number }
+    | undefined;
+  if (!row) return null;
+
+  return (
+    <div className="bg-surface border border-line rounded-md px-3.5 py-2.5 shadow-sm max-w-[280px]">
+      <div className="font-label text-[12.5px] font-semibold text-ink mb-1.5 leading-snug">
+        {row.name || ''}
+      </div>
+      <div className="flex flex-col gap-1 font-mono text-[12px] tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="font-body text-ink-muted">Sales</span>
+          <span className="text-ink font-semibold">{formatWholeINR(row.salesValue)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="font-body text-ink-muted">Units sold</span>
+          <span className="text-ink">{formatQuantity(row.unitsSold, row.unit || 'units')}</span>
+        </div>
+        {typeof row.sharePct === 'number' && Number.isFinite(row.sharePct) && row.sharePct > 0 && (
+          <div className="flex items-center justify-between gap-4 text-ink-muted">
+            <span className="font-body">Share of sales</span>
+            <span>{row.sharePct.toFixed(1)}%</span>
           </div>
         )}
-      </header>
-
-      {coords.length === 0 ? (
-        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
-          <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
-            show_chart
-          </span>
-          <div className="font-label text-label-md text-ink">No demand data yet</div>
-          <p className="font-body text-body-sm text-ink-muted max-w-xs">
-            Run analytics after uploading sales data to plot demand trends.
-          </p>
-        </div>
-      ) : (
-        <div className="flex-1 w-full overflow-x-auto flex items-center">
-          <svg
-            viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[400px] h-[272px] overflow-visible"
-            role="img"
-            aria-label="Actual monthly unit demand for all products"
-          >
-            {[1, 0.66, 0.33, 0].map((ratio) => {
-              const y = Math.round(padBottom - ratio * plotH);
-              return (
-                <g key={ratio}>
-                  <line
-                    x1={padLeft}
-                    y1={y}
-                    x2={svgW - padRight}
-                    y2={y}
-                    stroke={ratio === 0 ? '#CFCBC3' : '#E6E4DF'}
-                    strokeDasharray={ratio === 0 ? undefined : '3 3'}
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={padLeft - 8}
-                    y={y + 4}
-                    textAnchor="end"
-                    fill="#71717A"
-                    fontSize="11"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    {formatCompactUnits(scaleMax * ratio)}
-                  </text>
-                </g>
-              );
-            })}
-
-            {area && <polygon points={area} fill="#F0FDFA" fillOpacity="0.9" />}
-            {coords.length >= 2 && (
-              <polyline
-                points={polyline}
-                fill="none"
-                stroke={SALES_COLOR}
-                strokeWidth="2.25"
-                strokeLinejoin="round"
-              />
-            )}
-
-            {coords.map((pt, idx) => {
-              const isHovered = hoveredIdx === idx;
-              return (
-                <g key={pt.key}>
-                  {isHovered && (
-                    <line
-                      x1={pt.x}
-                      y1={padTop}
-                      x2={pt.x}
-                      y2={padBottom}
-                      stroke="#CFCBC3"
-                      strokeDasharray="3 3"
-                      strokeWidth="1"
-                    />
-                  )}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isHovered ? 4.75 : 3.5}
-                    fill="#FFFFFF"
-                    stroke={SALES_COLOR}
-                    strokeWidth="2"
-                  />
-                  <text
-                    x={pt.x}
-                    y={padBottom + 22}
-                    textAnchor="middle"
-                    fill={isHovered ? '#141417' : '#71717A'}
-                    fontSize="11"
-                    fontWeight={isHovered ? '600' : '400'}
-                    fontFamily="Public Sans, sans-serif"
-                  >
-                    {pt.label}
-                  </text>
-                  <rect
-                    x={pt.x - hitW / 2}
-                    y={padTop - 8}
-                    width={hitW}
-                    height={padBottom - padTop + 30}
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onMouseEnter={(e) => {
-                      setHoveredIdx(idx);
-                      setTooltip({
-                        title: pt.fullLabel,
-                        subtitle: 'All products (actual)',
-                        x: e.clientX,
-                        y: e.clientY,
-                        rows: [
-                          {
-                            label: 'Units sold',
-                            value: formatQuantity(Math.round(pt.qty), 'units'),
-                            dotColor: SALES_COLOR,
-                            highlight: true,
-                          },
-                        ],
-                      });
-                    }}
-                    onMouseMove={(e) =>
-                      setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                    }
-                    onMouseLeave={() => {
-                      setHoveredIdx(null);
-                      setTooltip(null);
-                    }}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      )}
-
-      <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
-        {caption}
-      </p>
-    </section>
+      </div>
+    </div>
   );
 };
 
-interface GroupedSalesPurchaseChartProps {
+const StuckStockTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload as
+    | { label?: string; value?: number; count?: number; color?: string }
+    | undefined;
+  if (!row) return null;
+
+  return (
+    <div className="bg-surface border border-line rounded-md px-3.5 py-2.5 shadow-sm min-w-[210px]">
+      <div className="flex items-center gap-2 font-label text-[12.5px] font-semibold text-ink mb-1.5">
+        <span
+          className="w-2.5 h-2.5 rounded-[2px] inline-block shrink-0"
+          style={{ backgroundColor: row.color || SLOW_AMBER }}
+        />
+        <span>{row.label || ''}</span>
+      </div>
+      <div className="flex flex-col gap-1 font-mono text-[12px] tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="font-body text-ink-muted">Stock value</span>
+          <span className="text-ink font-semibold">{formatWholeINR(row.value)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="font-body text-ink-muted">Products</span>
+          <span className="text-ink">{(row.count ?? 0).toLocaleString('en-IN')}</span>
+        </div>
+      </div>
+      <div className="font-body text-[11px] text-ink-subtle pt-1.5 mt-1 border-t border-line">
+        A product can appear in more than one group.
+      </div>
+    </div>
+  );
+};
+
+const FlatEmptyChart: React.FC<{
   title: string;
-  subtitle: string;
-  trends: MonthlyTrendPoint[];
-  mode: 'value' | 'units';
-  caption: string;
-  setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
-}
-
-const GroupedSalesPurchaseChart: React.FC<GroupedSalesPurchaseChartProps> = ({
-  title,
-  subtitle,
-  trends,
-  mode,
-  caption,
-  setTooltip,
-}) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  const svgW = 600;
-  const svgH = 264;
-  const padLeft = 56;
-  const padRight = 18;
-  const padTop = 20;
-  const padBottom = 220;
-  const plotW = svgW - padLeft - padRight;
-  const plotH = padBottom - padTop;
-
-  const getSales = (m: MonthlyTrendPoint) => (mode === 'value' ? m.sales_value || 0 : m.sales_quantity || 0);
-  const getPurch = (m: MonthlyTrendPoint) => (mode === 'value' ? m.purchase_value || 0 : m.purchase_quantity || 0);
-
-  const maxVal = Math.max(1, ...trends.map((m) => Math.max(getSales(m), getPurch(m))));
-  const scaleMax = maxVal * 1.15;
-  const slotW = trends.length > 0 ? plotW / trends.length : plotW;
-  const barW = Math.max(7, Math.min(26, Math.floor((slotW - 14) / 2)));
-  const gap = 3;
-
-  const groups = trends.map((m, i) => {
-    const sales = getSales(m);
-    const purch = getPurch(m);
-    const centerX = padLeft + slotW * i + slotW / 2;
-    const salesH = Math.max(0, Math.round((sales / scaleMax) * plotH));
-    const purchH = Math.max(0, Math.round((purch / scaleMax) * plotH));
-    return {
-      ...m,
-      sales,
-      purch,
-      centerX,
-      salesX: Math.round(centerX - gap / 2 - barW),
-      salesY: padBottom - salesH,
-      salesH,
-      purchX: Math.round(centerX + gap / 2),
-      purchY: padBottom - purchH,
-      purchH,
-    };
-  });
-
-  return (
-    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <h2 className="font-display text-section-title text-ink truncate">{title}</h2>
-          <p className="font-body text-body-sm text-ink-muted">{subtitle}</p>
-        </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: SALES_COLOR }} />
-            <span>{mode === 'value' ? 'Sales' : 'Sold'}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: PURCHASE_COLOR }} />
-            <span>{mode === 'value' ? 'Purchases' : 'Purchased'}</span>
-          </span>
-        </div>
-      </header>
-
-      {groups.length === 0 ? (
-        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
-          <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
-            bar_chart
-          </span>
-          <div className="font-label text-label-md text-ink">No monthly data yet</div>
-          <p className="font-body text-body-sm text-ink-muted max-w-xs">
-            Upload sales and purchase files to compare monthly trends.
-          </p>
-        </div>
-      ) : (
-        <div className="flex-1 w-full overflow-x-auto flex items-center">
-          <svg
-            viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[400px] h-[272px] overflow-visible"
-            role="img"
-            aria-label={title}
-          >
-            {[1, 0.66, 0.33, 0].map((ratio) => {
-              const y = Math.round(padBottom - ratio * plotH);
-              const label =
-                mode === 'value' ? formatAxisINR(scaleMax * ratio) : formatCompactUnits(scaleMax * ratio);
-              return (
-                <g key={ratio}>
-                  <line
-                    x1={padLeft}
-                    y1={y}
-                    x2={svgW - padRight}
-                    y2={y}
-                    stroke={ratio === 0 ? '#CFCBC3' : '#E6E4DF'}
-                    strokeDasharray={ratio === 0 ? undefined : '3 3'}
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={padLeft - 8}
-                    y={y + 4}
-                    textAnchor="end"
-                    fill="#71717A"
-                    fontSize="11"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    {label}
-                  </text>
-                </g>
-              );
-            })}
-
-            {groups.map((g, idx) => {
-              const isHovered = hoveredIdx === idx;
-              return (
-                <g key={g.month}>
-                  {isHovered && (
-                    <rect
-                      x={padLeft + slotW * idx + 2}
-                      y={padTop - 4}
-                      width={Math.max(10, slotW - 4)}
-                      height={plotH + 4}
-                      rx="4"
-                      fill="#F2F0EC"
-                      fillOpacity="0.6"
-                    />
-                  )}
-                  {g.salesH > 0 && (
-                    <rect
-                      x={g.salesX}
-                      y={g.salesY}
-                      width={barW}
-                      height={g.salesH}
-                      rx="2"
-                      fill={SALES_COLOR}
-                      opacity={hoveredIdx === null || isHovered ? 1 : 0.72}
-                    />
-                  )}
-                  {g.purchH > 0 && (
-                    <rect
-                      x={g.purchX}
-                      y={g.purchY}
-                      width={barW}
-                      height={g.purchH}
-                      rx="2"
-                      fill={PURCHASE_COLOR}
-                      opacity={hoveredIdx === null || isHovered ? 0.92 : 0.6}
-                    />
-                  )}
-                  <text
-                    x={g.centerX}
-                    y={padBottom + 22}
-                    textAnchor="middle"
-                    fill={isHovered ? '#141417' : '#71717A'}
-                    fontSize="11"
-                    fontWeight={isHovered ? '600' : '400'}
-                    fontFamily="Public Sans, sans-serif"
-                  >
-                    {groups.length > 7 ? g.short_label : g.label}
-                  </text>
-                  <rect
-                    x={padLeft + slotW * idx}
-                    y={padTop - 4}
-                    width={slotW}
-                    height={padBottom - padTop + 30}
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onMouseEnter={(e) => {
-                      setHoveredIdx(idx);
-                      setTooltip({
-                        title: g.label,
-                        x: e.clientX,
-                        y: e.clientY,
-                        rows: [
-                          {
-                            label: mode === 'value' ? 'Sales' : 'Sold',
-                            value:
-                              mode === 'value'
-                                ? formatWholeINR(g.sales, '—')
-                                : formatQuantity(g.sales, 'units'),
-                            dotColor: SALES_COLOR,
-                            highlight: true,
-                          },
-                          {
-                            label: mode === 'value' ? 'Purchases' : 'Purchased',
-                            value:
-                              mode === 'value'
-                                ? formatWholeINR(g.purch, '—')
-                                : formatQuantity(g.purch, 'units'),
-                            dotColor: PURCHASE_COLOR,
-                          },
-                        ],
-                      });
-                    }}
-                    onMouseMove={(e) =>
-                      setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                    }
-                    onMouseLeave={() => {
-                      setHoveredIdx(null);
-                      setTooltip(null);
-                    }}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      )}
-
-      {groups.length > 0 && (
-        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
-          {caption}
-        </p>
-      )}
-    </section>
-  );
-};
-
-interface SingleSalesBarChartProps {
-  trends: MonthlyTrendPoint[];
-  mode: MetricMode;
-  onModeChange: (m: MetricMode) => void;
-  caption: string;
-  setTooltip: React.Dispatch<React.SetStateAction<ChartTooltipData | null>>;
-}
-
-const SingleSalesBarChart: React.FC<SingleSalesBarChartProps> = ({
-  trends,
-  mode,
-  onModeChange,
-  caption,
-  setTooltip,
-}) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  const svgW = 600;
-  const svgH = 264;
-  const padLeft = 56;
-  const padRight = 18;
-  const padTop = 20;
-  const padBottom = 220;
-  const plotW = svgW - padLeft - padRight;
-  const plotH = padBottom - padTop;
-
-  const getVal = (m: MonthlyTrendPoint) => (mode === 'value' ? m.sales_value || 0 : m.sales_quantity || 0);
-  const maxVal = Math.max(1, ...trends.map(getVal));
-  const scaleMax = maxVal * 1.15;
-  const slotW = trends.length > 0 ? plotW / trends.length : plotW;
-  const barW = Math.max(12, Math.min(46, Math.floor(slotW - 18)));
-
-  return (
-    <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <h2 className="font-display text-section-title text-ink truncate">Monthly Sales</h2>
-          <p className="font-body text-body-sm text-ink-muted">
-            {mode === 'value' ? 'Sales value in rupees' : 'Units sold per month'}
-          </p>
-        </div>
-        <div className="inline-flex rounded-md border border-line bg-surface-muted p-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onModeChange('value')}
-            className={`px-2.5 py-1 rounded-sm font-label text-label-sm whitespace-nowrap cursor-pointer ${
-              mode === 'value' ? 'bg-surface text-ink shadow-sm font-semibold' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            ₹ Value
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange('units')}
-            className={`px-2.5 py-1 rounded-sm font-label text-label-sm whitespace-nowrap cursor-pointer ${
-              mode === 'units' ? 'bg-surface text-ink shadow-sm font-semibold' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Units
-          </button>
-        </div>
-      </header>
-
-      {trends.length === 0 ? (
-        <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
-          <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
-            bar_chart
-          </span>
-          <div className="font-label text-label-md text-ink">No monthly sales yet</div>
-          <p className="font-body text-body-sm text-ink-muted max-w-xs">
-            Upload sales history to view monthly performance.
-          </p>
-        </div>
-      ) : (
-        <div className="flex-1 w-full overflow-x-auto flex items-center">
-          <svg
-            viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[400px] h-[272px] overflow-visible"
-            role="img"
-            aria-label="Monthly sales bar chart"
-          >
-            {[1, 0.66, 0.33, 0].map((ratio) => {
-              const y = Math.round(padBottom - ratio * plotH);
-              const label =
-                mode === 'value' ? formatAxisINR(scaleMax * ratio) : formatCompactUnits(scaleMax * ratio);
-              return (
-                <g key={ratio}>
-                  <line
-                    x1={padLeft}
-                    y1={y}
-                    x2={svgW - padRight}
-                    y2={y}
-                    stroke={ratio === 0 ? '#CFCBC3' : '#E6E4DF'}
-                    strokeDasharray={ratio === 0 ? undefined : '3 3'}
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={padLeft - 8}
-                    y={y + 4}
-                    textAnchor="end"
-                    fill="#71717A"
-                    fontSize="11"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    {label}
-                  </text>
-                </g>
-              );
-            })}
-
-            {trends.map((m, idx) => {
-              const val = getVal(m);
-              const h = Math.max(0, Math.round((val / scaleMax) * plotH));
-              const centerX = padLeft + slotW * idx + slotW / 2;
-              const x = Math.round(centerX - barW / 2);
-              const y = padBottom - h;
-              const isHovered = hoveredIdx === idx;
-              return (
-                <g key={m.month}>
-                  {h > 0 && (
-                    <rect
-                      x={x}
-                      y={y}
-                      width={barW}
-                      height={h}
-                      rx="2"
-                      fill={SALES_COLOR}
-                      opacity={hoveredIdx === null || isHovered ? 1 : 0.72}
-                    />
-                  )}
-                  <text
-                    x={centerX}
-                    y={padBottom + 22}
-                    textAnchor="middle"
-                    fill={isHovered ? '#141417' : '#71717A'}
-                    fontSize="11"
-                    fontWeight={isHovered ? '600' : '400'}
-                    fontFamily="Public Sans, sans-serif"
-                  >
-                    {trends.length > 7 ? m.short_label : m.label}
-                  </text>
-                  <rect
-                    x={padLeft + slotW * idx}
-                    y={padTop - 4}
-                    width={slotW}
-                    height={padBottom - padTop + 30}
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onMouseEnter={(e) => {
-                      setHoveredIdx(idx);
-                      setTooltip({
-                        title: m.label,
-                        x: e.clientX,
-                        y: e.clientY,
-                        rows: [
-                          {
-                            label: mode === 'value' ? 'Sales' : 'Units sold',
-                            value:
-                              mode === 'value'
-                                ? formatWholeINR(m.sales_value, '—')
-                                : formatQuantity(m.sales_quantity, 'units'),
-                            dotColor: SALES_COLOR,
-                            highlight: true,
-                          },
-                          {
-                            label: 'Transactions',
-                            value: m.sales_transactions.toLocaleString('en-IN'),
-                          },
-                        ],
-                      });
-                    }}
-                    onMouseMove={(e) =>
-                      setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null))
-                    }
-                    onMouseLeave={() => {
-                      setHoveredIdx(null);
-                      setTooltip(null);
-                    }}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      )}
-
-      {trends.length > 0 && (
-        <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
-          {caption}
-        </p>
-      )}
-    </section>
-  );
-};
+  body: string;
+  action?: React.ReactNode;
+}> = ({ title, body, action }) => (
+  <div className="w-full h-[260px] flex flex-col items-center justify-center text-center gap-2 bg-surface-muted border border-dashed border-line rounded-md px-6">
+    <div className="font-label text-label-md text-ink">{title}</div>
+    <p className="font-body text-body-sm text-ink-muted max-w-md">{body}</p>
+    {action && <div className="mt-2">{action}</div>}
+  </div>
+);
 
 export const InsightsPage: React.FC = () => {
   const {
@@ -1034,39 +316,17 @@ export const InsightsPage: React.FC = () => {
     navigate,
   } = useCompass();
 
+  const prefersReducedMotion = usePrefersReducedMotion();
+
   const [analytics, setAnalytics] = useState<LatestAnalyticsResponse | null>(null);
-  const [productsList, setProductsList] = useState<ProductAnalyticsItem[]>([]);
-  const [forecastsList, setForecastsList] = useState<DemandForecastItem[]>([]);
+  const [productsFallback, setProductsFallback] = useState<ProductAnalyticsItem[]>([]);
   const [riskSummary, setRiskSummary] = useState<RiskLatestResponse | null>(null);
-  const [stockoutRiskItems, setStockoutRiskItems] = useState<StockoutRiskItem[]>([]);
-  const [excessRiskItems, setExcessRiskItems] = useState<ExcessStockItem[]>([]);
-  const [slowRiskItems, setSlowRiskItems] = useState<SlowDeadStockItem[]>([]);
-  const [deadRiskItems, setDeadRiskItems] = useState<SlowDeadStockItem[]>([]);
 
   const [loading, setLoading] = useState(false);
   const [runningAnalysis, setRunningAnalysis] = useState(false);
   const [runningRisk, setRunningRisk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const [activeTab, setActiveTab] = useState<InsightTab>('overview');
   const [period, setPeriod] = useState<PeriodKey>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('All Categories');
-  const [salesMode, setSalesMode] = useState<MetricMode>('value');
-  const [salesRightView, setSalesRightView] = useState<'products' | 'categories'>('products');
-
-  // Forecast technical details (collapsed by default)
-  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
-  const [forecastSearch, setForecastSearch] = useState('');
-  const [forecastModelFilter, setForecastModelFilter] = useState('All');
-  const [comparisonData, setComparisonData] = useState<ModelComparisonResponse | null>(null);
-  const [comparisonLoading, setComparisonLoading] = useState(false);
-
-  // Risks tab table filters
-  const [riskSubTab, setRiskSubTab] = useState<RiskSubTab>('stockouts');
-  const [riskSearch, setRiskSearch] = useState('');
-  const [riskLevelFilter, setRiskLevelFilter] = useState<string>('ALL');
-
-  const [tooltip, setTooltip] = useState<ChartTooltipData | null>(null);
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
@@ -1076,13 +336,8 @@ export const InsightsPage: React.FC = () => {
   const loadAnalytics = useCallback(async () => {
     if (!isAuthenticated || !getStoredTokens()) {
       setAnalytics(null);
-      setProductsList([]);
-      setForecastsList([]);
+      setProductsFallback([]);
       setRiskSummary(null);
-      setStockoutRiskItems([]);
-      setExcessRiskItems([]);
-      setSlowRiskItems([]);
-      setDeadRiskItems([]);
       return;
     }
 
@@ -1092,54 +347,29 @@ export const InsightsPage: React.FC = () => {
       const latest = await getLatestAnalyticsApi();
       setAnalytics(latest);
       if (!latest.has_analysis || !latest.analysis_id) {
-        setProductsList([]);
-        setForecastsList([]);
+        setProductsFallback([]);
         setRiskSummary(null);
-        setStockoutRiskItems([]);
-        setExcessRiskItems([]);
-        setSlowRiskItems([]);
-        setDeadRiskItems([]);
         return;
       }
 
-      const [prodSettled, fcSettled, riskSettled] = await Promise.allSettled([
-        getProductPerformanceApi({ limit: 1000, analysis_id: latest.analysis_id }),
-        getDemandForecastsApi({ limit: 1000, analysis_id: latest.analysis_id }),
+      const needsProductFallback =
+        !latest.highlights?.top_selling_by_value || latest.highlights.top_selling_by_value.length === 0;
+
+      const [riskSettled, prodSettled] = await Promise.allSettled([
         getLatestRiskSummaryApi(latest.analysis_id),
+        needsProductFallback
+          ? getProductPerformanceApi({ limit: 1000, analysis_id: latest.analysis_id })
+          : Promise.resolve(null),
       ]);
 
-      setProductsList(prodSettled.status === 'fulfilled' ? prodSettled.value.products || [] : []);
-      setForecastsList(fcSettled.status === 'fulfilled' ? fcSettled.value.forecasts || [] : []);
-
-      if (riskSettled.status === 'fulfilled') {
-        const riskLatest = riskSettled.value;
-        setRiskSummary(riskLatest);
-        if (riskLatest.has_risk_analysis) {
-          const [soRes, exRes, slRes, deRes] = await Promise.allSettled([
-            getStockoutRisksApi({ analysis_id: riskLatest.analysis_id, limit: 1000 }),
-            getExcessStockApi({ analysis_id: riskLatest.analysis_id, limit: 1000 }),
-            getSlowMovingApi({ analysis_id: riskLatest.analysis_id, limit: 1000 }),
-            getDeadStockApi({ analysis_id: riskLatest.analysis_id, limit: 1000 }),
-          ]);
-          setStockoutRiskItems(soRes.status === 'fulfilled' ? soRes.value.results || [] : []);
-          setExcessRiskItems(exRes.status === 'fulfilled' ? exRes.value.results || [] : []);
-          setSlowRiskItems(slRes.status === 'fulfilled' ? slRes.value.results || [] : []);
-          setDeadRiskItems(deRes.status === 'fulfilled' ? deRes.value.results || [] : []);
-        } else {
-          setStockoutRiskItems([]);
-          setExcessRiskItems([]);
-          setSlowRiskItems([]);
-          setDeadRiskItems([]);
-        }
+      setRiskSummary(riskSettled.status === 'fulfilled' ? riskSettled.value : null);
+      if (prodSettled.status === 'fulfilled' && prodSettled.value) {
+        setProductsFallback(prodSettled.value.products || []);
       } else {
-        setRiskSummary(null);
-        setStockoutRiskItems([]);
-        setExcessRiskItems([]);
-        setSlowRiskItems([]);
-        setDeadRiskItems([]);
+        setProductsFallback([]);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to load analytics and forecasts.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to load insights right now.');
     } finally {
       setLoading(false);
     }
@@ -1158,12 +388,12 @@ export const InsightsPage: React.FC = () => {
         try {
           await runRiskAnalysisApi({ analysis_id: res.analysis_id });
         } catch {
-          // Risk error surfaced separately if user runs risk directly
+          // Risk analysis can still be triggered from the Stuck stock section
         }
       }
       await refreshUploadBatches();
       await loadAnalytics();
-      showToast('Analytics and demand forecasts updated.');
+      showToast('Insights updated from your latest data.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to recalculate analytics.');
     } finally {
@@ -1177,37 +407,24 @@ export const InsightsPage: React.FC = () => {
     try {
       await runRiskAnalysisApi(analytics?.analysis_id ? { analysis_id: analytics.analysis_id } : {});
       await loadAnalytics();
-      showToast('Inventory risk analysis updated.');
+      showToast('Stuck stock analysis updated.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to run inventory risk analysis.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to run stock analysis.');
     } finally {
       setRunningRisk(false);
     }
   };
 
-  const handleOpenComparison = async (productId: number) => {
-    setComparisonLoading(true);
-    try {
-      const res = await getProductModelComparisonApi(productId, analytics?.analysis_id);
-      setComparisonData(res);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to load model comparison.');
-    } finally {
-      setComparisonLoading(false);
-    }
-  };
-
   const allTrends = useMemo(() => analytics?.monthly_trends || [], [analytics]);
-  const categories = useMemo(() => analytics?.categories || [], [analytics]);
 
   const periodOptions = useMemo<EditorialSelectOption[]>(() => {
     const total = allTrends.length;
     const opts: EditorialSelectOption[] = [];
-    if (total > 3) opts.push({ value: '3m', label: 'Last 3 Months' });
-    if (total > 6) opts.push({ value: '6m', label: 'Last 6 Months' });
-    if (total > 12) opts.push({ value: '12m', label: 'Last 12 Months' });
-    if (total > 24) opts.push({ value: '24m', label: 'Last 24 Months' });
-    opts.push({ value: 'all', label: total > 0 ? `All (${total}M)` : 'All Available' });
+    if (total > 3) opts.push({ value: '3m', label: 'Last 3 months' });
+    if (total > 6) opts.push({ value: '6m', label: 'Last 6 months' });
+    if (total > 12) opts.push({ value: '12m', label: 'Last 12 months' });
+    if (total > 24) opts.push({ value: '24m', label: 'Last 24 months' });
+    opts.push({ value: 'all', label: total > 0 ? `All ${total} months` : 'All months' });
     return opts;
   }, [allTrends.length]);
 
@@ -1217,498 +434,303 @@ export const InsightsPage: React.FC = () => {
     }
   }, [period, periodOptions]);
 
-  const hasRealCategories = useMemo(() => {
-    const names = new Set(
-      [...categories.map((c) => c.category), ...productsList.map((p) => p.category)]
-        .map((s) => (s || '').trim())
-        .filter(Boolean),
-    );
-    return Array.from(names).some(
-      (name) => !['uncategorized', 'unknown', 'none', 'n/a', '-'].includes(name.toLowerCase()),
-    );
-  }, [categories, productsList]);
+  const periodTrends = useMemo(() => {
+    if (period === '3m') return allTrends.slice(-3);
+    if (period === '6m') return allTrends.slice(-6);
+    if (period === '12m') return allTrends.slice(-12);
+    if (period === '24m') return allTrends.slice(-24);
+    return allTrends;
+  }, [allTrends, period]);
 
-  useEffect(() => {
-    if (!hasRealCategories && categoryFilter !== 'All Categories') {
-      setCategoryFilter('All Categories');
-    }
-    if (!hasRealCategories && salesRightView === 'categories') {
-      setSalesRightView('products');
-    }
-  }, [hasRealCategories, categoryFilter, salesRightView]);
+  const summary = analytics?.summary ?? null;
+  const fcOverview = analytics?.forecasting_overview ?? null;
+  const risk = riskSummary?.has_risk_analysis ? riskSummary.summary ?? null : null;
 
-  const categoryOptions = useMemo<EditorialSelectOption[]>(() => {
-    if (!hasRealCategories) return [];
-    const sorted = Array.from(new Set(categories.map((c) => c.category).filter(Boolean))).sort();
+  // --- Section 1: Demand forecast (separate forecast bar, never joined to all-product actuals) ---
+  const forecastQtyRaw = fcOverview?.total_predicted_next_period_quantity;
+  const hasForecast =
+    typeof forecastQtyRaw === 'number' &&
+    Number.isFinite(forecastQtyRaw) &&
+    Boolean(fcOverview?.forecast_date);
+  const forecastLabel = formatMonthLabel(fcOverview?.forecast_date);
+  const forecastedProductCount = fcOverview?.products_forecasted ?? 0;
+
+  const demandChartData = useMemo(() => {
+    const useShort = periodTrends.length > 8;
+    const rows: Array<{
+      axisLabel: string;
+      fullLabel: string;
+      displayQty: number;
+      actualQty: number | null;
+      forecastQty: number | null;
+      isForecast: boolean;
+      totalProducts: number;
+      forecastProducts: number;
+    }> = periodTrends.map((m) => {
+      const qty = m.sales_quantity || 0;
+      return {
+        axisLabel: useShort ? m.short_label : m.label,
+        fullLabel: m.label,
+        displayQty: qty,
+        actualQty: qty,
+        forecastQty: null,
+        isForecast: false,
+        totalProducts: summary?.unique_products ?? 0,
+        forecastProducts: 0,
+      };
+    });
+
+    if (hasForecast && typeof forecastQtyRaw === 'number') {
+      const qty = Math.max(0, Math.round(forecastQtyRaw));
+      rows.push({
+        axisLabel: `${forecastLabel} (est.)`,
+        fullLabel: `Forecast · ${forecastLabel}`,
+        displayQty: qty,
+        actualQty: null,
+        forecastQty: qty,
+        isForecast: true,
+        totalProducts: summary?.unique_products ?? 0,
+        forecastProducts: forecastedProductCount,
+      });
+    }
+    return rows;
+  }, [periodTrends, hasForecast, forecastQtyRaw, forecastLabel, forecastedProductCount, summary?.unique_products]);
+
+  const demandHeadline = useMemo(() => {
+    if (hasForecast && typeof forecastQtyRaw === 'number') {
+      const qtyText = Math.round(forecastQtyRaw).toLocaleString('en-IN');
+      const countText = forecastedProductCount.toLocaleString('en-IN');
+      return `Forecast demand for ${forecastLabel} is ${qtyText} units across ${countText} products.`;
+    }
+    if (periodTrends.length > 0) {
+      const totalUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
+      const avgUnits = Math.round(totalUnits / periodTrends.length);
+      return `Monthly demand averaged ${avgUnits.toLocaleString('en-IN')} units over the last ${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}.`;
+    }
+    return 'No demand data available yet.';
+  }, [hasForecast, forecastQtyRaw, forecastLabel, forecastedProductCount, periodTrends]);
+
+  // --- Section 2: Sales vs Purchases ---
+  const salesPurchaseData = useMemo(() => {
+    const useShort = periodTrends.length > 8;
+    return periodTrends.map((m) => ({
+      axisLabel: useShort ? m.short_label : m.label,
+      fullLabel: m.label,
+      salesValue: m.sales_value || 0,
+      purchaseValue: m.purchase_value || 0,
+    }));
+  }, [periodTrends]);
+
+  const salesPurchaseHeadline = useMemo(() => {
+    if (periodTrends.length === 0) {
+      return 'No monthly sales or purchase history available yet.';
+    }
+    const salesTotal = periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0);
+    const purchTotal = periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0);
+    const diff = salesTotal - purchTotal;
+    const monthsText = `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
+    if (Math.round(diff) === 0) {
+      return `Sales matched purchases at ${formatWholeINR(salesTotal)} across ${monthsText}.`;
+    }
+    if (diff > 0) {
+      return `Sales exceeded purchases by ${formatWholeINR(diff)} across ${monthsText}.`;
+    }
+    return `Purchases exceeded sales by ${formatWholeINR(Math.abs(diff))} across ${monthsText}.`;
+  }, [periodTrends]);
+
+  // --- Section 3: Top 10 products ---
+  const top10ChartData = useMemo(() => {
+    const source =
+      analytics?.highlights?.top_selling_by_value && analytics.highlights.top_selling_by_value.length > 0
+        ? analytics.highlights.top_selling_by_value
+        : productsFallback;
+    const totalSales = summary?.total_sales_value ?? 0;
+
+    return [...source]
+      .filter((p) => (p.sales_value || 0) > 0)
+      .sort((a, b) => (b.sales_value || 0) - (a.sales_value || 0))
+      .slice(0, 10)
+      .map((p) => ({
+        name: p.product_name,
+        axisName: truncateAxisLabel(p.product_name, 26),
+        salesValue: p.sales_value || 0,
+        unitsSold: p.sales_quantity || 0,
+        unit: p.unit,
+        sharePct: totalSales > 0 ? ((p.sales_value || 0) / totalSales) * 100 : 0,
+      }));
+  }, [analytics?.highlights?.top_selling_by_value, productsFallback, summary?.total_sales_value]);
+
+  const top10Headline = useMemo(() => {
+    if (top10ChartData.length === 0) {
+      return 'No product sales recorded yet.';
+    }
+    const topSum = top10ChartData.reduce((s, p) => s + p.salesValue, 0);
+    const totalSales = summary?.total_sales_value ?? 0;
+    const label = top10ChartData.length === 10 ? 'The top 10 products' : `The top ${top10ChartData.length} products`;
+    if (totalSales > 0) {
+      const pct = ((topSum / totalSales) * 100).toFixed(1);
+      return `${label} brought in ${formatWholeINR(topSum)}, or ${pct}% of total sales.`;
+    }
+    return `${label} brought in ${formatWholeINR(topSum)} in sales.`;
+  }, [top10ChartData, summary?.total_sales_value]);
+
+  // --- Section 4: Stuck stock (overlapping buckets displayed separately, never summed together) ---
+  const stuckStockData = useMemo(() => {
+    if (!risk) return [];
+    const diag = risk.overlapping_diagnostics;
     return [
-      { value: 'All Categories', label: 'All Categories' },
-      ...sorted.map((c) => ({ value: c, label: c })),
+      {
+        key: 'excess',
+        label: 'Excess stock',
+        value: Math.max(0, diag.total_excess_value ?? 0),
+        count: diag.excess_stock_products ?? 0,
+        color: EXCESS_AMBER,
+      },
+      {
+        key: 'slow',
+        label: 'Slow-moving',
+        value: Math.max(0, diag.slow_moving_stock_value ?? 0),
+        count: diag.slow_moving_products ?? 0,
+        color: SLOW_AMBER,
+      },
+      {
+        key: 'dead',
+        label: 'Dead stock',
+        value: Math.max(0, diag.dead_stock_value ?? 0),
+        count: diag.dead_stock_products ?? 0,
+        color: DEAD_RED,
+      },
     ];
-  }, [categories, hasRealCategories]);
+  }, [risk]);
+
+  const hasAnyStuckStock = stuckStockData.some((d) => d.value > 0 || d.count > 0);
+  const hasStuckValue = stuckStockData.some((d) => d.value > 0);
+
+  const stuckStockHeadline = useMemo(() => {
+    if (!risk) {
+      return 'Run stock analysis to measure excess, slow-moving, and dead stock.';
+    }
+    if (!hasAnyStuckStock) {
+      return 'No excess, slow-moving, or dead stock was found.';
+    }
+    if (!hasStuckValue) {
+      const largestByCount = [...stuckStockData].sort((a, b) => b.count - a.count)[0];
+      return `${largestByCount.label} affects the most items (${largestByCount.count.toLocaleString('en-IN')} products); stock values are unavailable.`;
+    }
+    const largest = [...stuckStockData].sort((a, b) => b.value - a.value)[0];
+    return `${largest.label} ties up the most capital at ${formatWholeINR(largest.value)} across ${largest.count.toLocaleString('en-IN')} products.`;
+  }, [risk, hasAnyStuckStock, hasStuckValue, stuckStockData]);
+
+  const chartAnimActive = !prefersReducedMotion;
+  const updatedLabel = formatShortDate(analytics?.completed_at || analytics?.created_at);
 
   // --- Signed-out state ---
   if (!isAuthenticated || !getStoredTokens()) {
     return (
-      <section className="flex flex-col gap-8">
-        <header className="flex items-center justify-between border-b border-line pb-4">
-          <h1 className="font-display text-page-title text-ink whitespace-nowrap">
-            Insights &amp; Demand Forecasting
-          </h1>
+      <div className="flex flex-col gap-10">
+        <header className="flex items-center justify-between border-b border-line pb-5">
+          <h1 className="font-display text-page-title text-ink whitespace-nowrap">Insights</h1>
         </header>
-        <div className="border border-line rounded-lg bg-surface p-10 flex flex-col items-center text-center gap-3">
-          <span className="material-symbols-outlined text-[32px] text-ink-subtle" aria-hidden="true">
-            lock
-          </span>
+        <div className="py-16 flex flex-col items-center text-center gap-3">
           <h2 className="font-display text-section-title text-ink">Sign in to view insights</h2>
           <p className="font-body text-body-md text-ink-muted max-w-md">
-            Sign in to explore sales, purchase, stock, risk, and demand forecast analytics from your uploaded files.
+            Sign in to explore demand forecasts, sales vs purchases, top products, and stuck stock from your uploaded files.
           </p>
           <button
             type="button"
             onClick={() => navigate('login')}
-            className="btn-tactile mt-2 inline-flex items-center gap-2 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+            className="btn-tactile mt-2 px-5 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
           >
             Sign In
           </button>
         </div>
-      </section>
+      </div>
     );
   }
 
   // --- Initial loading skeleton ---
   if (loading && !analytics) {
     return (
-      <section aria-busy="true" aria-label="Loading insights" className="flex flex-col gap-8">
-        <div className="flex items-center justify-between border-b border-line pb-4">
-          <div className="h-7 w-72 rounded bg-rail animate-pulse" />
-          <div className="flex gap-2">
+      <div aria-busy="true" aria-label="Loading insights" className="flex flex-col gap-14">
+        <div className="flex items-center justify-between border-b border-line pb-5">
+          <div className="h-7 w-36 rounded bg-rail animate-pulse" />
+          <div className="flex gap-2.5">
             <div className="h-9 w-28 rounded-md bg-rail animate-pulse" />
             <div className="h-9 w-28 rounded-md bg-rail animate-pulse" />
           </div>
         </div>
-        <div className="h-10 w-80 rounded-md bg-rail animate-pulse" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-80 rounded-lg border border-line bg-surface-muted animate-pulse" />
-          ))}
-        </div>
-      </section>
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="flex flex-col gap-5 pt-2">
+            <div className="h-7 w-3/4 max-w-xl rounded bg-rail animate-pulse" />
+            <div className="h-[340px] w-full rounded bg-surface-muted border border-line animate-pulse" />
+          </div>
+        ))}
+      </div>
     );
   }
 
   // --- Empty state when no analysis exists ---
-  if (!analytics?.has_analysis || !analytics.summary) {
+  if (!analytics?.has_analysis || !summary) {
     return (
-      <section className="flex flex-col gap-8">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
-          <h1 className="font-display text-page-title text-ink whitespace-nowrap">
-            Insights &amp; Demand Forecasting
-          </h1>
-          <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-col gap-10">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
+          <h1 className="font-display text-page-title text-ink whitespace-nowrap">Insights</h1>
+          <div className="flex items-center gap-2.5 shrink-0">
             {hasProcessedBatches && (
               <button
                 type="button"
                 disabled={runningAnalysis}
                 onClick={() => void handleRunAnalytics()}
-                className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                className="btn-tactile px-4 py-2 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md disabled:opacity-60 whitespace-nowrap cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  play_arrow
-                </span>
-                <span>{runningAnalysis ? 'Running…' : 'Run Analysis'}</span>
+                {runningAnalysis ? 'Running…' : 'Run Analysis'}
               </button>
             )}
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+              className="btn-tactile px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                upload_file
-              </span>
-              <span>Import Data</span>
+              Import Data
             </button>
           </div>
         </header>
 
         {errorMsg && (
-          <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 font-body text-body-sm text-danger">
+          <div className="border-b border-danger/30 bg-danger-soft px-4 py-3 font-body text-body-sm text-danger">
             {errorMsg}
           </div>
         )}
 
-        <div className="border border-line rounded-lg bg-surface p-10 flex flex-col items-center text-center gap-3">
-          <span className="material-symbols-outlined text-[36px] text-ink-subtle" aria-hidden="true">
-            insights
-          </span>
+        <div className="py-16 flex flex-col items-center text-center gap-3">
           <h2 className="font-display text-section-title text-ink">
-            {hasProcessedBatches ? 'Your uploaded files are ready to analyze' : 'Import inventory data to unlock insights'}
+            {hasProcessedBatches ? 'Your uploaded files are ready to analyze' : 'Import data to unlock insights'}
           </h2>
           <p className="font-body text-body-md text-ink-muted max-w-lg">
             {hasProcessedBatches
-              ? 'Run analytics to generate historical trends, product movement, stockout risks, and demand forecasts.'
-              : 'Upload your sales, purchase, and stock snapshot files to see real analytics. No sample or demo data is shown.'}
+              ? 'Run analysis to generate demand forecasts, sales vs purchases, top products, and stuck stock insights.'
+              : 'Upload your sales, purchase, and stock files to see real findings from your inventory data.'}
           </p>
         </div>
-      </section>
+      </div>
     );
   }
 
-  // --- Computed real data ---
-  const summary = analytics.summary;
-  const fcOverview = analytics.forecasting_overview;
-  const risk = riskSummary?.has_risk_analysis ? riskSummary.summary ?? null : null;
-  const updatedLabel = formatShortDate(analytics.completed_at || analytics.created_at);
-
-  const periodTrends =
-    period === '3m'
-      ? allTrends.slice(-3)
-      : period === '6m'
-        ? allTrends.slice(-6)
-        : period === '12m'
-          ? allTrends.slice(-12)
-          : period === '24m'
-            ? allTrends.slice(-24)
-            : allTrends;
-
-  const periodCount = periodTrends.length;
-  const periodSalesTotal = periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0);
-  const periodPurchaseTotal = periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0);
-  const periodSalesUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
-  const periodPurchaseUnits = periodTrends.reduce((s, m) => s + (m.purchase_quantity || 0), 0);
-
-  const filteredProducts =
-    hasRealCategories && categoryFilter !== 'All Categories'
-      ? productsList.filter((p) => p.category === categoryFilter)
-      : productsList;
-
-  const filteredForecasts =
-    hasRealCategories && categoryFilter !== 'All Categories'
-      ? forecastsList.filter((f) => f.category === categoryFilter)
-      : forecastsList;
-
-  const forecastedTotalQty =
-    hasRealCategories && categoryFilter !== 'All Categories'
-      ? filteredForecasts
-          .filter((f) => f.status === 'FORECASTED')
-          .reduce((s, f) => s + (f.predicted_quantity || 0), 0)
-      : fcOverview?.total_predicted_next_period_quantity ?? null;
-
-  const forecastedSkuCount =
-    hasRealCategories && categoryFilter !== 'All Categories'
-      ? filteredForecasts.filter((f) => f.status === 'FORECASTED').length
-      : fcOverview?.products_forecasted ?? 0;
-
-  // Product movement segments
-  const movementSegments: DonutSegment[] =
-    hasRealCategories && categoryFilter !== 'All Categories'
-      ? [
-          {
-            key: 'fast',
-            label: 'Fast',
-            count: filteredProducts.filter((p) => p.movement_class === 'FAST_MOVING').length,
-            color: SALES_COLOR,
-          },
-          {
-            key: 'medium',
-            label: 'Medium',
-            count: filteredProducts.filter((p) => p.movement_class === 'MEDIUM_MOVING').length,
-            color: MEDIUM_TEAL,
-          },
-          {
-            key: 'slow',
-            label: 'Slow',
-            count: filteredProducts.filter((p) => p.movement_class === 'SLOW_MOVING').length,
-            color: WARN_AMBER,
-          },
-          {
-            key: 'none',
-            label: 'No sales',
-            count: filteredProducts.filter((p) => p.movement_class === 'NON_MOVING').length,
-            color: NEUTRAL_GREY,
-          },
-        ]
-      : [
-          { key: 'fast', label: 'Fast', count: summary.movement_breakdown.FAST_MOVING, color: SALES_COLOR },
-          { key: 'medium', label: 'Medium', count: summary.movement_breakdown.MEDIUM_MOVING, color: MEDIUM_TEAL },
-          { key: 'slow', label: 'Slow', count: summary.movement_breakdown.SLOW_MOVING, color: WARN_AMBER },
-          { key: 'none', label: 'No sales', count: summary.movement_breakdown.NON_MOVING, color: NEUTRAL_GREY },
-        ];
-
-  const movementTotal = movementSegments.reduce((s, seg) => s + seg.count, 0);
-  const fastMedCount = (movementSegments[0]?.count ?? 0) + (movementSegments[1]?.count ?? 0);
-  const noSalesCount = movementSegments[3]?.count ?? 0;
-  const movementCaption =
-    movementTotal > 0
-      ? `Shows how products are split by sales velocity. ${fastMedCount.toLocaleString('en-IN')} (${((fastMedCount / movementTotal) * 100).toFixed(1)}%) are Fast or Medium moving, while ${noSalesCount.toLocaleString('en-IN')} (${((noSalesCount / movementTotal) * 100).toFixed(1)}%) recorded no sales.`
-      : '';
-
-  // Stockout risk donut segments (includes "Stock needs checking" for negative stock so sum equals total_products_analysed)
-  const riskSegments: DonutSegment[] = risk
-    ? (() => {
-        const part = risk.primary_risk_partition;
-        const negCheck = part?.negative_stock_critical_products ?? risk.negative_stock_products ?? 0;
-        const critOnly = part?.critical_stockout_products ?? risk.critical_cover_or_zero_products ?? 0;
-        const highCount = part?.high_risk_products ?? risk.high_risk_products ?? 0;
-        const medCount = part?.medium_risk_products ?? risk.medium_risk_products ?? 0;
-        const lowCount = part?.low_risk_products ?? risk.low_risk_products ?? 0;
-        const other =
-          (part?.insufficient_data_products ?? risk.insufficient_data_products ?? 0) +
-          (part?.zero_demand_products ?? risk.zero_demand_products ?? 0) +
-          (part?.missing_stock_products ?? risk.missing_stock_products ?? 0);
-
-        const list: DonutSegment[] = [];
-        if (negCheck > 0) {
-          list.push({
-            key: 'needs_checking',
-            label: 'Stock needs checking',
-            count: negCheck,
-            color: INK_CHECK,
-          });
-        }
-        list.push(
-          { key: 'critical', label: 'Critical', count: critOnly, color: DANGER_RED },
-          { key: 'high', label: 'High', count: highCount, color: HIGH_AMBER },
-          { key: 'medium', label: 'Medium', count: medCount, color: SLATE_MED },
-          { key: 'low', label: 'Low', count: lowCount, color: OK_GREEN },
-        );
-        if (other > 0) {
-          list.push({ key: 'other', label: 'Insufficient / Zero', count: other, color: LIGHT_GREY });
-        }
-        return list;
-      })()
-    : [];
-
-  const riskTotal = riskSegments.reduce((s, seg) => s + seg.count, 0);
-  const riskNegCount = risk?.primary_risk_partition?.negative_stock_critical_products ?? risk?.negative_stock_products ?? 0;
-  const riskCritOnly = risk?.primary_risk_partition?.critical_stockout_products ?? risk?.critical_cover_or_zero_products ?? 0;
-  const riskHighCount = risk?.primary_risk_partition?.high_risk_products ?? risk?.high_risk_products ?? 0;
-  const riskCaption =
-    risk && riskTotal > 0
-      ? `Covers all ${riskTotal.toLocaleString('en-IN')} evaluated products by primary risk status. ${(riskCritOnly + riskHighCount).toLocaleString('en-IN')} (${(((riskCritOnly + riskHighCount) / riskTotal) * 100).toFixed(1)}%) are Critical or High stockout risk${riskNegCount > 0 ? `, and ${riskNegCount.toLocaleString('en-IN')} need stock checking (negative stock).` : '.'}`
-      : '';
-
-  // Actual vs Forecast caption (computed strictly from API data)
-  const avgMonthlyUnits = periodCount > 0 ? periodSalesUnits / periodCount : 0;
-  const peakUnitsMonth =
-    periodCount > 0
-      ? periodTrends.reduce((best, m) => (m.sales_quantity > best.sales_quantity ? m : best), periodTrends[0])
-      : null;
-  const actualForecastCaption =
-    periodCount === 0
-      ? 'No monthly unit sales records are available yet for the selected filters.'
-      : `Actual monthly units sold across all ${summary.unique_products.toLocaleString('en-IN')} products averaged ${Math.round(avgMonthlyUnits).toLocaleString('en-IN')} units/month${peakUnitsMonth ? ` (peaking in ${peakUnitsMonth.label} at ${Math.round(peakUnitsMonth.sales_quantity).toLocaleString('en-IN')} units)` : ''}.${forecastedTotalQty !== null && fcOverview?.forecast_date ? ` The ${fcOverview.forecast_date} forecast (${Math.round(forecastedTotalQty).toLocaleString('en-IN')} units) covers only ${forecastedSkuCount.toLocaleString('en-IN')} forecasted SKUs, so it is shown separately rather than joined to the line.` : ''}`;
-
-  // Sales vs Purchases (value) caption
-  const valueDiff = periodSalesTotal - periodPurchaseTotal;
-  const salesPurchValueCaption =
-    periodCount > 0
-      ? `Compares monthly sales revenue against purchase spend over ${periodCount} month${periodCount === 1 ? '' : 's'}. Sales (${formatWholeINR(periodSalesTotal)}) were ${formatWholeINR(Math.abs(valueDiff))} ${valueDiff >= 0 ? 'above' : 'below'} purchases (${formatWholeINR(periodPurchaseTotal)}).`
-      : '';
-
-  // Purchased vs Sold units caption
-  const unitDiff = periodPurchaseUnits - periodSalesUnits;
-  const purchSoldUnitsCaption =
-    periodCount > 0
-      ? `Compares units received against units sold over ${periodCount} month${periodCount === 1 ? '' : 's'}. ${Math.round(periodPurchaseUnits).toLocaleString('en-IN')} units were purchased vs ${Math.round(periodSalesUnits).toLocaleString('en-IN')} sold (net ${unitDiff >= 0 ? '+' : ''}${Math.round(unitDiff).toLocaleString('en-IN')} units).`
-      : '';
-
-  // Monthly Sales single bar caption
-  const peakSalesMetricMonth =
-    periodCount > 0
-      ? periodTrends.reduce(
-          (best, m) =>
-            (salesMode === 'value' ? m.sales_value : m.sales_quantity) >
-            (salesMode === 'value' ? best.sales_value : best.sales_quantity)
-              ? m
-              : best,
-          periodTrends[0],
-        )
-      : null;
-  const monthlySalesCaption =
-    periodCount > 0 && peakSalesMetricMonth
-      ? salesMode === 'value'
-        ? `Tracks monthly sales revenue across ${periodCount} month${periodCount === 1 ? '' : 's'}. Peak month was ${peakSalesMetricMonth.label} at ${formatWholeINR(peakSalesMetricMonth.sales_value)}, with an average of ${formatWholeINR(periodSalesTotal / periodCount)}/month.`
-        : `Tracks monthly units sold across ${periodCount} month${periodCount === 1 ? '' : 's'}. Peak month was ${peakSalesMetricMonth.label} at ${Math.round(peakSalesMetricMonth.sales_quantity).toLocaleString('en-IN')} units, averaging ${Math.round(periodSalesUnits / periodCount).toLocaleString('en-IN')} units/month.`
-      : '';
-
-  // Top 10 Forecast Demand horizontal bar items + caption
-  const sortedForecastPositive = [...filteredForecasts]
-    .filter((f) => f.status === 'FORECASTED' && f.predicted_quantity > 0)
-    .sort((a, b) => b.predicted_quantity - a.predicted_quantity);
-  const top10ForecastRaw = sortedForecastPositive.slice(0, 10);
-  const top10ForecastSum = top10ForecastRaw.reduce((s, f) => s + f.predicted_quantity, 0);
-  const allForecastSum = sortedForecastPositive.reduce((s, f) => s + f.predicted_quantity, 0);
-  const top10ForecastItems: HorizontalBarItem[] = top10ForecastRaw.map((f) => ({
-    key: String(f.product_id),
-    label: f.product_name,
-    value: f.predicted_quantity,
-    displayValue: formatQuantity(Math.round(f.predicted_quantity), 'units'),
-    subValue:
-      f.current_stock !== null && f.current_stock !== undefined
-        ? `Stock: ${f.current_stock.toLocaleString('en-IN')}`
-        : undefined,
-  }));
-  const top10ForecastCaption =
-    top10ForecastRaw.length > 0 && allForecastSum > 0
-      ? `Highlights the ${top10ForecastRaw.length} highest-demand forecasted products. Together they represent ${Math.round(top10ForecastSum).toLocaleString('en-IN')} units (${((top10ForecastSum / allForecastSum) * 100).toFixed(1)}% of total forecasted demand).`
-      : '';
-
-  // Top 10 Products (Sales tab) + caption
-  const sortedSalesProducts = [...filteredProducts]
-    .filter((p) => (salesMode === 'value' ? p.sales_value > 0 : p.sales_quantity > 0))
-    .sort((a, b) =>
-      salesMode === 'value' ? b.sales_value - a.sales_value : b.sales_quantity - a.sales_quantity,
-    );
-  const top10SalesRaw = sortedSalesProducts.slice(0, 10);
-  const top10SalesSum = top10SalesRaw.reduce(
-    (s, p) => s + (salesMode === 'value' ? p.sales_value : p.sales_quantity),
-    0,
-  );
-  const totalFilteredSales =
-    hasRealCategories && categoryFilter !== 'All Categories'
-      ? sortedSalesProducts.reduce((s, p) => s + (salesMode === 'value' ? p.sales_value : p.sales_quantity), 0)
-      : salesMode === 'value'
-        ? summary.total_sales_value
-        : summary.total_sales_quantity;
-
-  const top10SalesItems: HorizontalBarItem[] = top10SalesRaw.map((p) => ({
-    key: String(p.product_id),
-    label: p.product_name,
-    value: salesMode === 'value' ? p.sales_value : p.sales_quantity,
-    displayValue:
-      salesMode === 'value'
-        ? formatWholeINR(p.sales_value, '—')
-        : formatQuantity(p.sales_quantity, p.unit || 'units'),
-    subValue:
-      salesMode === 'value'
-        ? `${formatQuantity(p.sales_quantity, p.unit || 'units')} sold`
-        : formatWholeINR(p.sales_value, '—'),
-  }));
-  const top10SalesCaption =
-    top10SalesRaw.length > 0 && totalFilteredSales > 0
-      ? salesMode === 'value'
-        ? `Shows the top ${top10SalesRaw.length} products by historical sales revenue. Together they account for ${formatWholeINR(top10SalesSum)} (${((top10SalesSum / totalFilteredSales) * 100).toFixed(1)}% of total sales).`
-        : `Shows the top ${top10SalesRaw.length} products by units sold. Together they account for ${Math.round(top10SalesSum).toLocaleString('en-IN')} units (${((top10SalesSum / totalFilteredSales) * 100).toFixed(1)}% of total units sold).`
-      : '';
-
-  // Category Share (only when real categories exist)
-  const sortedCategories = hasRealCategories
-    ? [...categories]
-        .filter((c) => (salesMode === 'value' ? c.sales_value > 0 : c.units_sold > 0))
-        .sort((a, b) => (salesMode === 'value' ? b.sales_value - a.sales_value : b.units_sold - a.units_sold))
-    : [];
-  const categoryTotal = sortedCategories.reduce(
-    (s, c) => s + (salesMode === 'value' ? c.sales_value : c.units_sold),
-    0,
-  );
-  const categoryShareItems: HorizontalBarItem[] = sortedCategories.slice(0, 10).map((c) => ({
-    key: c.category,
-    label: c.category,
-    value: salesMode === 'value' ? c.sales_value : c.units_sold,
-    displayValue:
-      salesMode === 'value'
-        ? formatWholeINR(c.sales_value, '—')
-        : formatQuantity(c.units_sold, 'units'),
-    subValue: `${c.product_count.toLocaleString('en-IN')} products`,
-  }));
-  const leadCategory = sortedCategories[0];
-  const categoryCaption =
-    leadCategory && categoryTotal > 0
-      ? `Compares sales contribution across categories. ${leadCategory.category} leads at ${salesMode === 'value' ? formatWholeINR(leadCategory.sales_value) : formatQuantity(leadCategory.units_sold, 'units')} (${(((salesMode === 'value' ? leadCategory.sales_value : leadCategory.units_sold) / categoryTotal) * 100).toFixed(1)}%).`
-      : '';
-
-  // Stock tab: Excess vs Other stock value
-  const excessValue = risk?.overlapping_diagnostics.total_excess_value ?? null;
-  const totalStockValue = summary.total_stock_value;
-  const hasExcessBreakdown =
-    risk !== null && excessValue !== null && totalStockValue > 0 && excessValue >= 0;
-  const clampedExcess = hasExcessBreakdown ? Math.min(excessValue, totalStockValue) : 0;
-  const otherStockValue = hasExcessBreakdown ? Math.max(0, totalStockValue - clampedExcess) : 0;
-  const excessPct = hasExcessBreakdown ? (clampedExcess / totalStockValue) * 100 : 0;
-  const otherPct = hasExcessBreakdown ? Math.max(0, 100 - excessPct) : 0;
-  const excessCaption = hasExcessBreakdown
-    ? `Compares estimated excess stock capital against the remaining snapshot value. ${(risk?.excess_stock_products ?? 0).toLocaleString('en-IN')} products hold ${formatWholeINR(clampedExcess)} (${excessPct.toFixed(1)}%) in excess stock.`
-    : '';
-
-  // Technical details filtered forecast table
-  const modelNames = Array.from(new Set(forecastsList.map((f) => f.model_name).filter(Boolean))).sort();
-  const technicalRows = filteredForecasts.filter((f) => {
-    if (forecastModelFilter !== 'All' && f.model_name !== forecastModelFilter) return false;
-    const q = forecastSearch.trim().toLowerCase();
-    if (q && !f.product_name.toLowerCase().includes(q) && !(f.product_code || '').toLowerCase().includes(q)) {
-      return false;
-    }
-    return true;
-  });
-
-  // Risks tab table filtering
-  const rq = riskSearch.trim().toLowerCase();
-  const matchesRisk = (item: { product_name: string; product_code?: string | null; category: string }) => {
-    if (hasRealCategories && categoryFilter !== 'All Categories' && item.category !== categoryFilter) {
-      return false;
-    }
-    if (rq && !item.product_name.toLowerCase().includes(rq) && !(item.product_code || '').toLowerCase().includes(rq)) {
-      return false;
-    }
-    return true;
-  };
-  const filteredStockouts = stockoutRiskItems.filter(
-    (s) => matchesRisk(s) && (riskLevelFilter === 'ALL' || s.risk_level === riskLevelFilter),
-  );
-  const filteredExcess = excessRiskItems.filter(matchesRisk);
-  const filteredSlow = slowRiskItems.filter(matchesRisk);
-  const filteredDead = deadRiskItems.filter(matchesRisk);
-
-  const tabs: Array<{ id: InsightTab; label: string }> = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'forecast', label: 'Forecast' },
-    { id: 'sales', label: 'Sales' },
-    { id: 'purchase', label: 'Purchase' },
-    { id: 'stock', label: 'Stock' },
-    { id: 'risks', label: 'Risks' },
-  ];
-
   return (
-    <div className="flex flex-col gap-8 min-w-0">
-      {/* Header + Filter Row + Tabs grouped cleanly */}
-      <div className="flex flex-col gap-4">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
-          <h1 className="font-display text-page-title text-ink whitespace-nowrap">
-            Insights &amp; Demand Forecasting
-          </h1>
-          <div className="flex items-center gap-2.5 shrink-0">
-            {updatedLabel && (
-              <span className="font-body text-body-sm text-ink-subtle hidden md:inline whitespace-nowrap">
-                Updated {updatedLabel}
-              </span>
-            )}
-            <button
-              type="button"
-              disabled={runningAnalysis}
-              onClick={() => void handleRunAnalytics()}
-              className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                refresh
-              </span>
-              <span>{runningAnalysis ? 'Recalculating…' : 'Recalculate'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-md transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                upload_file
-              </span>
-              <span>Import Data</span>
-            </button>
-          </div>
-        </header>
+    <div className={`flex flex-col min-w-0 ${prefersReducedMotion ? '' : 'animate-page-enter'}`}>
+      {/* Top Page Header (single-line title + working controls, zero tabs) */}
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
+        <div className="flex items-baseline gap-3 min-w-0">
+          <h1 className="font-display text-page-title text-ink whitespace-nowrap">Insights</h1>
+          {updatedLabel && (
+            <span className="font-body text-body-sm text-ink-subtle whitespace-nowrap hidden sm:inline">
+              Updated {updatedLabel}
+            </span>
+          )}
+        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {periodOptions.length > 1 && (
             <EditorialSelect
               ariaLabel="Time period"
               icon="calendar_today"
@@ -1716,765 +738,334 @@ export const InsightsPage: React.FC = () => {
               value={period}
               onChange={(v) => setPeriod(v as PeriodKey)}
               options={periodOptions}
-              className="min-w-[148px]"
+              className="min-w-[144px]"
             />
-            {hasRealCategories && (
-              <EditorialSelect
-                ariaLabel="Category filter"
-                icon="category"
-                size="sm"
-                value={categoryFilter}
-                onChange={setCategoryFilter}
-                options={categoryOptions}
-                className="min-w-[164px]"
-              />
-            )}
-          </div>
-          <span className="font-body text-body-sm text-ink-muted tabular-nums whitespace-nowrap">
-            Sales {formatCompactINR(periodSalesTotal, '—')} · Purchases {formatCompactINR(periodPurchaseTotal, '—')} · Stock{' '}
-            {formatCompactINR(summary.total_stock_value, '—')}
-          </span>
+          )}
+          <button
+            type="button"
+            disabled={runningAnalysis}
+            onClick={() => void handleRunAnalytics()}
+            className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              refresh
+            </span>
+            <span>{runningAnalysis ? 'Recalculating…' : 'Recalculate'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportModalOpen(true)}
+            className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              upload_file
+            </span>
+            <span>Import Data</span>
+          </button>
+        </div>
+      </header>
+
+      {errorMsg && (
+        <div className="mt-6 flex items-center justify-between gap-3 bg-danger-soft border border-danger/20 rounded-md px-4 py-3 font-body text-body-sm text-danger">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => void loadAnalytics()}
+            className="font-label text-label-sm underline whitespace-nowrap cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* 1. Demand forecast */}
+      <section className="py-12 flex flex-col gap-7 min-w-0">
+        <div className="flex flex-col gap-1.5 max-w-3xl">
+          <span className="font-label text-label-sm text-ink-subtle">Demand forecast</span>
+          <h2 className="font-display text-[22px] leading-[29px] tracking-[-0.02em] font-semibold text-ink [text-wrap:balance]">
+            {demandHeadline}
+          </h2>
+          <p className="font-body text-body-sm text-ink-muted">Based on past sales</p>
         </div>
 
-        {errorMsg && (
-          <div className="border border-danger/25 rounded-lg bg-danger-soft px-4 py-3 flex items-center justify-between gap-3 font-body text-body-sm text-danger">
-            <span>{errorMsg}</span>
-            <button
-              type="button"
-              onClick={() => void loadAnalytics()}
-              className="font-label text-label-sm underline whitespace-nowrap cursor-pointer"
-            >
-              Retry
-            </button>
+        {demandChartData.length === 0 ? (
+          <FlatEmptyChart
+            title="No demand history yet"
+            body="Upload sales records and run analysis to see monthly units sold and upcoming demand."
+          />
+        ) : (
+          <div className="w-full h-[360px] min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart
+                data={demandChartData}
+                margin={{ top: 12, right: 20, left: 4, bottom: 8 }}
+                barCategoryGap="24%"
+              >
+                <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
+                <XAxis
+                  dataKey="axisLabel"
+                  axisLine={{ stroke: '#CFCBC3' }}
+                  tickLine={false}
+                  tick={{ fill: AXIS_INK, fontSize: 12, fontFamily: 'Public Sans, sans-serif' }}
+                  dy={8}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v: number) => formatCompactUnits(v)}
+                  tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'JetBrains Mono, monospace' }}
+                  width={54}
+                />
+                <Tooltip
+                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  content={<DemandTooltip />}
+                />
+                <Bar
+                  dataKey="displayQty"
+                  name="Units"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={48}
+                  isAnimationActive={chartAnimActive}
+                  animationDuration={650}
+                  animationEasing="ease-out"
+                >
+                  {demandChartData.map((entry, idx) => (
+                    <Cell
+                      key={`${entry.axisLabel}-${idx}`}
+                      fill={entry.isForecast ? SALES_TEAL_SOFT : SALES_TEAL}
+                      stroke={entry.isForecast ? SALES_TEAL : undefined}
+                      strokeWidth={entry.isForecast ? 1.5 : 0}
+                      strokeDasharray={entry.isForecast ? '4 3' : undefined}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         )}
+      </section>
 
-        <nav
-          role="tablist"
-          aria-label="Insights views"
-          className="flex items-center gap-1 border-b border-line overflow-x-auto"
-        >
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 py-2.5 border-b-2 font-label text-label-md whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
-                  active
-                    ? 'border-ink text-ink font-semibold'
-                    : 'border-transparent text-ink-muted hover:text-ink hover:border-line-strong'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* TAB: OVERVIEW (4 equal charts in a 2x2 grid, 32px gaps) */}
-      {activeTab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-          <ActualAndForecastCard
-            trends={periodTrends}
-            totalProductsCount={summary.unique_products}
-            forecastDate={fcOverview?.forecast_date}
-            predictedQty={forecastedTotalQty}
-            forecastedSkuCount={forecastedSkuCount}
-            caption={actualForecastCaption}
-            setTooltip={setTooltip}
-          />
-          <GroupedSalesPurchaseChart
-            title="Sales vs Purchases"
-            subtitle={`${periodCount} month${periodCount === 1 ? '' : 's'} · ₹ value`}
-            trends={periodTrends}
-            mode="value"
-            caption={salesPurchValueCaption}
-            setTooltip={setTooltip}
-          />
-          <DonutCard
-            title="Product Movement"
-            subtitle="Sales velocity"
-            centerLabel="Total"
-            segments={movementSegments}
-            caption={movementCaption}
-            emptyIcon="donut_large"
-            emptyTitle="No movement data yet"
-            emptyBody="Movement breakdown appears once sales data is analyzed."
-            setTooltip={setTooltip}
-          />
-          <DonutCard
-            title="Stockout Risk"
-            subtitle={risk ? `${risk.total_products_analysed.toLocaleString('en-IN')} evaluated` : 'Not run'}
-            centerLabel="Products"
-            segments={riskSegments}
-            caption={riskCaption}
-            emptyIcon="health_and_safety"
-            emptyTitle="Risk analysis not run yet"
-            emptyBody="Run inventory risk analysis to classify products by stockout risk."
-            emptyAction={
-              <button
-                type="button"
-                disabled={runningRisk}
-                onClick={() => void handleRunRiskAnalysis()}
-                className="btn-tactile mt-1 px-3 py-1.5 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                {runningRisk ? 'Running…' : 'Run Risk Analysis'}
-              </button>
-            }
-            setTooltip={setTooltip}
-          />
-        </div>
-      )}
-
-      {/* TAB: FORECAST (2 charts + collapsed Technical details) */}
-      {activeTab === 'forecast' && (
-        <div className="flex flex-col gap-8">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-            <ActualAndForecastCard
-              trends={periodTrends}
-              totalProductsCount={summary.unique_products}
-              forecastDate={fcOverview?.forecast_date}
-              predictedQty={forecastedTotalQty}
-              forecastedSkuCount={forecastedSkuCount}
-              caption={actualForecastCaption}
-              setTooltip={setTooltip}
-            />
-            <HorizontalBarCard
-              title="Top 10 Forecast Demand"
-              subtitle={
-                fcOverview?.forecast_date
-                  ? `Predicted units for ${fcOverview.forecast_date}`
-                  : 'Highest predicted next-period unit demand'
-              }
-              items={top10ForecastItems}
-              caption={top10ForecastCaption}
-              barColor={SALES_COLOR}
-              emptyIcon="trending_up"
-              emptyTitle="No demand forecasts available"
-              emptyBody="Products need sufficient historical sales to produce next-period forecasts."
-              setTooltip={setTooltip}
-            />
+      {/* 2. Sales vs Purchases */}
+      <section className="py-12 border-t border-line flex flex-col gap-7 min-w-0">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-col gap-1.5 max-w-3xl">
+            <span className="font-label text-label-sm text-ink-subtle">Sales vs Purchases</span>
+            <h2 className="font-display text-[22px] leading-[29px] tracking-[-0.02em] font-semibold text-ink [text-wrap:balance]">
+              {salesPurchaseHeadline}
+            </h2>
           </div>
-
-          <section className="bg-surface border border-line rounded-lg overflow-hidden">
-            <button
-              type="button"
-              aria-expanded={showTechnicalDetails}
-              onClick={() => setShowTechnicalDetails((prev) => !prev)}
-              className="w-full px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-surface-muted transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="material-symbols-outlined text-[18px] text-ink-muted shrink-0" aria-hidden="true">
-                  tune
-                </span>
-                <span className="font-display text-label-md font-semibold text-ink whitespace-nowrap">
-                  Technical details
-                </span>
-                <span className="font-body text-body-sm text-ink-muted truncate">
-                  Forecast models, validation MAE, and per-product comparison
-                </span>
-              </div>
-              <span
-                className={`material-symbols-outlined text-[18px] text-ink-muted shrink-0 transition-transform ${
-                  showTechnicalDetails ? 'rotate-180' : ''
-                }`}
-                aria-hidden="true"
-              >
-                expand_more
+          {salesPurchaseData.length > 0 && (
+            <div className="flex items-center gap-5 shrink-0 pb-0.5">
+              <span className="inline-flex items-center gap-2 font-label text-label-sm text-ink whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: SALES_TEAL }} />
+                Sales
               </span>
-            </button>
-
-            {showTechnicalDetails && (
-              <div className="border-t border-line p-6 flex flex-col gap-6">
-                {fcOverview?.model_summary && fcOverview.model_summary.length > 0 && (
-                  <div className="overflow-x-auto border border-line rounded-md">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="bg-surface-muted border-b border-line">
-                        <tr>
-                          <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Model</th>
-                          <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Evaluated</th>
-                          <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Selected</th>
-                          <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Avg MAE</th>
-                          <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Avg RMSE</th>
-                          <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Avg MASE</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-line">
-                        {fcOverview.model_summary.map((m) => (
-                          <tr key={m.model_name} className="hover:bg-surface-muted">
-                            <td className="px-4 py-2.5 font-label text-label-sm text-ink whitespace-nowrap">{m.model_name}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums">{m.evaluated_products}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-accent font-medium text-right tabular-nums">{m.selected_products}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums">{m.avg_mae !== null ? m.avg_mae.toFixed(2) : '—'}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums">{m.avg_rmse !== null ? m.avg_rmse.toFixed(2) : '—'}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums">{m.avg_mase !== null ? m.avg_mase.toFixed(2) : '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="relative">
-                    <span
-                      className="material-symbols-outlined text-[16px] text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    >
-                      search
-                    </span>
-                    <input
-                      type="text"
-                      value={forecastSearch}
-                      onChange={(e) => setForecastSearch(e.target.value)}
-                      placeholder="Search product..."
-                      aria-label="Search forecast products"
-                      className="w-56 pl-8 pr-3 py-1.5 rounded-md border border-line bg-surface font-body text-body-sm text-ink placeholder:text-ink-subtle focus:border-ink focus:outline-none"
-                    />
-                  </div>
-                  <EditorialSelect
-                    ariaLabel="Filter by model"
-                    size="sm"
-                    value={forecastModelFilter}
-                    onChange={setForecastModelFilter}
-                    options={[
-                      { value: 'All', label: 'All Models' },
-                      ...modelNames.map((name) => ({ value: name, label: name })),
-                    ]}
-                    className="min-w-[164px]"
-                  />
-                </div>
-
-                <div className="overflow-x-auto border border-line rounded-md">
-                  <table className="w-full text-left border-collapse">
-                    <thead className="bg-surface-muted border-b border-line">
-                      <tr>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Forecast</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Selected Model</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Val MAE</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Compare</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {technicalRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center font-body text-body-sm text-ink-muted">
-                            No matching forecast records found.
-                          </td>
-                        </tr>
-                      ) : (
-                        technicalRows.slice(0, 50).map((f) => (
-                          <tr key={f.product_id} className="hover:bg-surface-muted">
-                            <td className="px-4 py-2.5 font-label text-label-sm text-ink max-w-[280px] truncate" title={f.product_name}>
-                              {f.product_name}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap">
-                              {f.status === 'FORECASTED' ? Math.round(f.predicted_quantity).toLocaleString('en-IN') : '—'}
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap">
-                              <span className="px-2 py-0.5 rounded-sm bg-rail font-mono text-[11.5px] text-ink">
-                                {f.model_name}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-ink text-right tabular-nums whitespace-nowrap">
-                              {f.validation_mae !== null && f.validation_mae !== undefined
-                                ? f.validation_mae.toFixed(2)
-                                : '—'}
-                            </td>
-                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => void handleOpenComparison(f.product_id)}
-                                className="font-label text-label-sm text-accent hover:underline cursor-pointer"
-                              >
-                                Compare
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                {technicalRows.length > 50 && (
-                  <p className="font-body text-[12px] text-ink-subtle">
-                    Showing first 50 of {technicalRows.length.toLocaleString('en-IN')} rows. Use search to narrow results.
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* TAB: SALES (2 charts max) */}
-      {activeTab === 'sales' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-          <SingleSalesBarChart
-            trends={periodTrends}
-            mode={salesMode}
-            onModeChange={setSalesMode}
-            caption={monthlySalesCaption}
-            setTooltip={setTooltip}
-          />
-          <HorizontalBarCard
-            title={
-              salesRightView === 'categories' && hasRealCategories
-                ? 'Category Share'
-                : 'Top 10 Selling Products'
-            }
-            subtitle={salesMode === 'value' ? 'Ranked by sales value (₹)' : 'Ranked by units sold'}
-            items={salesRightView === 'categories' && hasRealCategories ? categoryShareItems : top10SalesItems}
-            caption={salesRightView === 'categories' && hasRealCategories ? categoryCaption : top10SalesCaption}
-            barColor={SALES_COLOR}
-            headerRight={
-              hasRealCategories ? (
-                <div className="inline-flex rounded-md border border-line bg-surface-muted p-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setSalesRightView('products')}
-                    className={`px-2 py-0.5 rounded-sm font-label text-[12px] whitespace-nowrap cursor-pointer ${
-                      salesRightView === 'products'
-                        ? 'bg-surface text-ink shadow-sm font-semibold'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    Products
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSalesRightView('categories')}
-                    className={`px-2 py-0.5 rounded-sm font-label text-[12px] whitespace-nowrap cursor-pointer ${
-                      salesRightView === 'categories'
-                        ? 'bg-surface text-ink shadow-sm font-semibold'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    Categories
-                  </button>
-                </div>
-              ) : undefined
-            }
-            emptyIcon="leaderboard"
-            emptyTitle="No sales breakdown available"
-            emptyBody="Sales data will appear after uploading and analyzing sales transactions."
-            setTooltip={setTooltip}
-          />
-        </div>
-      )}
-
-      {/* TAB: PURCHASE */}
-      {activeTab === 'purchase' && (
-        <div className="flex flex-col gap-4">
-          <GroupedSalesPurchaseChart
-            title="Purchased vs Sold Units"
-            subtitle={`${formatQuantity(periodPurchaseUnits, 'units')} purchased · ${formatQuantity(periodSalesUnits, 'units')} sold`}
-            trends={periodTrends}
-            mode="units"
-            caption={purchSoldUnitsCaption}
-            setTooltip={setTooltip}
-          />
-          <p className="font-body text-[12.5px] text-ink-muted px-1">
-            Top Suppliers chart is not shown because the current analytics API does not expose historical purchase totals split per supplier (it only records a single primary supplier per product).
-          </p>
-        </div>
-      )}
-
-      {/* TAB: STOCK */}
-      {activeTab === 'stock' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-          <DonutCard
-            title="Product Movement"
-            subtitle="Sales velocity"
-            centerLabel="Total"
-            segments={movementSegments}
-            caption={movementCaption}
-            emptyIcon="donut_large"
-            emptyTitle="No movement data yet"
-            emptyBody="Movement classification appears once products are analyzed."
-            setTooltip={setTooltip}
-          />
-          <section className="h-full bg-surface border border-line rounded-lg p-6 flex flex-col gap-5 min-w-0">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-display text-section-title text-ink truncate">Excess vs Other Stock Value</h2>
-              <span className="font-mono text-label-sm text-ink-muted tabular-nums shrink-0">
-                {formatWholeINR(summary.total_stock_value, '—')}
+              <span className="inline-flex items-center gap-2 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: PURCHASE_GREY }} />
+                Purchases
               </span>
             </div>
-
-            {!hasExcessBreakdown ? (
-              <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center gap-2 border border-dashed border-line rounded-md bg-surface-muted p-6">
-                <span className="material-symbols-outlined text-[26px] text-ink-subtle" aria-hidden="true">
-                  inventory_2
-                </span>
-                <div className="font-label text-label-md text-ink">
-                  {risk ? 'Stock value unavailable' : 'Risk analysis not run yet'}
-                </div>
-                <p className="font-body text-body-sm text-ink-muted max-w-xs">
-                  {risk
-                    ? 'A positive stock snapshot value is required to compare excess vs other stock.'
-                    : 'Run inventory risk analysis to compare excess stock capital against other stock.'}
-                </p>
-                {!risk && (
-                  <button
-                    type="button"
-                    disabled={runningRisk}
-                    onClick={() => void handleRunRiskAnalysis()}
-                    className="btn-tactile mt-1 px-3 py-1.5 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                  >
-                    {runningRisk ? 'Running…' : 'Run Risk Analysis'}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="flex-1 flex flex-col justify-center gap-6 py-2">
-                <div className="w-full h-7 rounded-sm overflow-hidden flex bg-rail">
-                  <div
-                    className="h-full bg-warn transition-all"
-                    style={{ width: `${excessPct}%` }}
-                    title={`Excess stock value: ${formatWholeINR(clampedExcess)} (${excessPct.toFixed(1)}%)`}
-                  />
-                  <div
-                    className="h-full transition-all"
-                    style={{ width: `${otherPct}%`, backgroundColor: SALES_COLOR }}
-                    title={`Other stock value: ${formatWholeINR(otherStockValue)} (${otherPct.toFixed(1)}%)`}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1 border border-line rounded-md p-4 bg-surface-muted/60">
-                    <span className="inline-flex items-center gap-2 font-label text-label-sm text-ink-muted">
-                      <span className="w-2.5 h-2.5 rounded-full bg-warn shrink-0" />
-                      <span>Excess stock value</span>
-                    </span>
-                    <span className="font-mono text-kpi font-semibold text-ink tabular-nums">
-                      {formatWholeINR(clampedExcess)}
-                    </span>
-                    <span className="font-body text-[12px] text-ink-muted tabular-nums">
-                      {excessPct.toFixed(1)}% · {(risk?.excess_stock_products ?? 0).toLocaleString('en-IN')} SKUs
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col gap-1 border border-line rounded-md p-4 bg-surface-muted/60">
-                    <span className="inline-flex items-center gap-2 font-label text-label-sm text-ink-muted">
-                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: SALES_COLOR }} />
-                      <span>Other stock value</span>
-                    </span>
-                    <span className="font-mono text-kpi font-semibold text-ink tabular-nums">
-                      {formatWholeINR(otherStockValue)}
-                    </span>
-                    <span className="font-body text-[12px] text-ink-muted tabular-nums">
-                      {otherPct.toFixed(1)}% of snapshot value
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {hasExcessBreakdown && (
-              <p className="border-t border-line pt-3 font-body text-[12.5px] text-ink-muted leading-relaxed">
-                {excessCaption}
-              </p>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* TAB: RISKS */}
-      {activeTab === 'risks' && (
-        <div className="flex flex-col gap-8">
-          <DonutCard
-            title="Stockout Risk Distribution"
-            subtitle={risk ? `${risk.total_products_analysed.toLocaleString('en-IN')} evaluated` : 'Not run'}
-            centerLabel="Products"
-            segments={riskSegments}
-            caption={riskCaption}
-            emptyIcon="health_and_safety"
-            emptyTitle="Risk analysis not run yet"
-            emptyBody="Run inventory risk analysis to view stockout, excess, slow, and dead stock risks."
-            emptyAction={
-              <button
-                type="button"
-                disabled={runningRisk}
-                onClick={() => void handleRunRiskAnalysis()}
-                className="btn-tactile mt-1 px-3 py-1.5 rounded-md bg-ink text-surface font-label text-label-sm hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                {runningRisk ? 'Running…' : 'Run Risk Analysis'}
-              </button>
-            }
-            setTooltip={setTooltip}
-          />
-
-          {risk && (
-            <section className="bg-surface border border-line rounded-lg overflow-hidden flex flex-col">
-              <div className="px-6 py-3.5 border-b border-line flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex rounded-md bg-rail/80 p-0.5 border border-line overflow-x-auto">
-                  {([
-                    ['stockouts', `Stockouts (${stockoutRiskItems.length})`],
-                    ['excess', `Excess (${excessRiskItems.length})`],
-                    ['slow', `Slow (${slowRiskItems.length})`],
-                    ['dead', `Dead (${deadRiskItems.length})`],
-                  ] as const).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setRiskSubTab(id)}
-                      className={`px-2.5 py-1 rounded-sm font-label text-label-sm whitespace-nowrap cursor-pointer ${
-                        riskSubTab === id
-                          ? 'bg-surface text-ink shadow-sm font-semibold'
-                          : 'text-ink-muted hover:text-ink'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <span
-                      className="material-symbols-outlined text-[16px] text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    >
-                      search
-                    </span>
-                    <input
-                      type="text"
-                      value={riskSearch}
-                      onChange={(e) => setRiskSearch(e.target.value)}
-                      placeholder="Search product..."
-                      aria-label="Search risk items"
-                      className="w-48 pl-8 pr-3 py-1.5 rounded-md border border-line bg-surface font-body text-body-sm text-ink placeholder:text-ink-subtle focus:border-ink focus:outline-none"
-                    />
-                  </div>
-                  {riskSubTab === 'stockouts' && (
-                    <EditorialSelect
-                      ariaLabel="Filter by risk level"
-                      size="sm"
-                      value={riskLevelFilter}
-                      onChange={setRiskLevelFilter}
-                      options={[
-                        { value: 'ALL', label: 'All Levels' },
-                        { value: 'CRITICAL', label: 'Critical' },
-                        { value: 'HIGH', label: 'High' },
-                        { value: 'MEDIUM', label: 'Medium' },
-                        { value: 'LOW', label: 'Low' },
-                      ]}
-                      className="min-w-[128px]"
-                    />
-                  )}
-                </div>
-              </div>
-
-              <div className="w-full overflow-x-auto">
-                {riskSubTab === 'stockouts' && (
-                  <table className="w-full text-left border-collapse">
-                    <thead className="bg-surface-muted border-b border-line">
-                      <tr>
-                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">On Hand</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Days Cover</th>
-                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Risk</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {filteredStockouts.length === 0 ? (
-                        <tr>
-                          <td colSpan={4} className="px-6 py-8 text-center font-body text-body-sm text-ink-muted">
-                            No matching stockout items found.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredStockouts.slice(0, 40).map((s) => (
-                          <tr key={s.product_id} className="hover:bg-surface-muted">
-                            <td className="px-6 py-2.5 font-label text-label-sm text-ink">{s.product_name}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {s.current_stock === null ? '—' : s.current_stock.toLocaleString('en-IN')}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {s.days_until_stockout === null ? '—' : `${Math.round(s.days_until_stockout)}d`}
-                            </td>
-                            <td className="px-6 py-2.5 whitespace-nowrap">
-                              <span className={`px-2 py-0.5 rounded-sm font-label text-[11.5px] ${riskBadgeClass(s.risk_level)}`}>
-                                {s.risk_level}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                )}
-
-                {riskSubTab === 'excess' && (
-                  <table className="w-full text-left border-collapse">
-                    <thead className="bg-surface-muted border-b border-line">
-                      <tr>
-                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Excess Qty</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Cover Days</th>
-                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Excess Value</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {filteredExcess.length === 0 ? (
-                        <tr>
-                          <td colSpan={4} className="px-6 py-8 text-center font-body text-body-sm text-ink-muted">
-                            No excess stock items found.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredExcess.slice(0, 40).map((item) => (
-                          <tr key={item.product_id} className="hover:bg-surface-muted">
-                            <td className="px-6 py-2.5 font-label text-label-sm text-ink">{item.product_name}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {item.excess_quantity.toLocaleString('en-IN')}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {Math.round(item.stock_cover_days)}d
-                            </td>
-                            <td className="px-6 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {formatWholeINR(item.excess_value)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                )}
-
-                {(riskSubTab === 'slow' || riskSubTab === 'dead') && (
-                  <table className="w-full text-left border-collapse">
-                    <thead className="bg-surface-muted border-b border-line">
-                      <tr>
-                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted whitespace-nowrap">Product</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">On Hand</th>
-                        <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Days No Sale</th>
-                        <th className="px-6 py-2.5 font-label text-label-sm text-ink-muted text-right whitespace-nowrap">Stock Value</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {(riskSubTab === 'slow' ? filteredSlow : filteredDead).length === 0 ? (
-                        <tr>
-                          <td colSpan={4} className="px-6 py-8 text-center font-body text-body-sm text-ink-muted">
-                            No {riskSubTab} stock items found.
-                          </td>
-                        </tr>
-                      ) : (
-                        (riskSubTab === 'slow' ? filteredSlow : filteredDead).slice(0, 40).map((item) => (
-                          <tr key={item.product_id} className="hover:bg-surface-muted">
-                            <td className="px-6 py-2.5 font-label text-label-sm text-ink">{item.product_name}</td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {item.current_stock.toLocaleString('en-IN')}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {item.days_without_sale === null ? '—' : `${item.days_without_sale}d`}
-                            </td>
-                            <td className="px-6 py-2.5 font-mono text-mono-sm text-right tabular-nums whitespace-nowrap">
-                              {formatWholeINR(item.stock_value)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </section>
           )}
         </div>
-      )}
 
-      {/* Model Comparison Modal */}
-      {(comparisonLoading || comparisonData) && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Model comparison"
-          className="fixed inset-0 z-50 bg-ink/40 flex items-center justify-center p-4"
-          onClick={() => setComparisonData(null)}
-        >
-          <div
-            className="w-full max-w-2xl bg-surface border border-line rounded-lg shadow-xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-line flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="font-display text-section-title text-ink truncate">
-                  {comparisonLoading ? 'Loading model comparison…' : comparisonData?.product_name}
-                </h3>
-                {comparisonData && (
-                  <p className="font-body text-body-sm text-ink-muted">
-                    Model validation metrics for product #{comparisonData.product_id}
-                  </p>
-                )}
-              </div>
+        {salesPurchaseData.length === 0 ? (
+          <FlatEmptyChart
+            title="No monthly sales or purchases yet"
+            body="Upload sales and purchase history to compare monthly revenue against spending."
+          />
+        ) : (
+          <div className="w-full h-[360px] min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart
+                data={salesPurchaseData}
+                margin={{ top: 12, right: 20, left: 8, bottom: 8 }}
+                barGap={4}
+                barCategoryGap="24%"
+              >
+                <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
+                <XAxis
+                  dataKey="axisLabel"
+                  axisLine={{ stroke: '#CFCBC3' }}
+                  tickLine={false}
+                  tick={{ fill: AXIS_INK, fontSize: 12, fontFamily: 'Public Sans, sans-serif' }}
+                  dy={8}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v: number) => formatAxisINR(v)}
+                  tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'JetBrains Mono, monospace' }}
+                  width={68}
+                />
+                <Tooltip
+                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  content={<SalesPurchaseTooltip />}
+                />
+                <Bar
+                  dataKey="salesValue"
+                  name="Sales"
+                  fill={SALES_TEAL}
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={32}
+                  isAnimationActive={chartAnimActive}
+                  animationDuration={650}
+                  animationEasing="ease-out"
+                />
+                <Bar
+                  dataKey="purchaseValue"
+                  name="Purchases"
+                  fill={PURCHASE_GREY}
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={32}
+                  isAnimationActive={chartAnimActive}
+                  animationDuration={650}
+                  animationEasing="ease-out"
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Top 10 products */}
+      <section className="py-12 border-t border-line flex flex-col gap-7 min-w-0">
+        <div className="flex flex-col gap-1.5 max-w-3xl">
+          <span className="font-label text-label-sm text-ink-subtle">Top 10 products</span>
+          <h2 className="font-display text-[22px] leading-[29px] tracking-[-0.02em] font-semibold text-ink [text-wrap:balance]">
+            {top10Headline}
+          </h2>
+        </div>
+
+        {top10ChartData.length === 0 ? (
+          <FlatEmptyChart
+            title="No top products yet"
+            body="Upload sales transactions and run analysis to rank your highest-selling products."
+          />
+        ) : (
+          <div className="w-full min-w-0">
+            <ResponsiveContainer
+              width="100%"
+              height={Math.max(280, top10ChartData.length * 44 + 40)}
+              minWidth={0}
+            >
+              <BarChart
+                data={top10ChartData}
+                layout="vertical"
+                margin={{ top: 4, right: 28, left: 8, bottom: 8 }}
+                barCategoryGap="24%"
+              >
+                <CartesianGrid horizontal={false} stroke={GRID_LINE} strokeDasharray="3 3" />
+                <XAxis
+                  type="number"
+                  axisLine={{ stroke: '#CFCBC3' }}
+                  tickLine={false}
+                  tickFormatter={(v: number) => formatAxisINR(v)}
+                  tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'JetBrains Mono, monospace' }}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="axisName"
+                  axisLine={false}
+                  tickLine={false}
+                  width={200}
+                  tick={{ fill: LABEL_INK, fontSize: 12.5, fontFamily: 'Public Sans, sans-serif' }}
+                />
+                <Tooltip
+                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  content={<TopProductsTooltip />}
+                />
+                <Bar
+                  dataKey="salesValue"
+                  name="Sales"
+                  fill={SALES_TEAL}
+                  radius={[0, 3, 3, 0]}
+                  barSize={24}
+                  isAnimationActive={chartAnimActive}
+                  animationDuration={650}
+                  animationEasing="ease-out"
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {/* 4. Stuck stock */}
+      <section className="py-12 pb-16 border-t border-line flex flex-col gap-7 min-w-0">
+        <div className="flex flex-col gap-1.5 max-w-3xl">
+          <span className="font-label text-label-sm text-ink-subtle">Stuck stock</span>
+          <h2 className="font-display text-[22px] leading-[29px] tracking-[-0.02em] font-semibold text-ink [text-wrap:balance]">
+            {stuckStockHeadline}
+          </h2>
+        </div>
+
+        {!risk ? (
+          <FlatEmptyChart
+            title="Stock analysis has not been run yet"
+            body="Run stock analysis to see how much capital sits in excess, slow-moving, and dead stock."
+            action={
               <button
                 type="button"
-                aria-label="Close comparison"
-                onClick={() => setComparisonData(null)}
-                className="w-8 h-8 rounded-md inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-muted cursor-pointer"
+                disabled={runningRisk}
+                onClick={() => void handleRunRiskAnalysis()}
+                className="btn-tactile px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  close
-                </span>
+                {runningRisk ? 'Running…' : 'Run Stock Analysis'}
               </button>
-            </div>
-            <div className="p-5 overflow-x-auto">
-              {comparisonLoading ? (
-                <div className="h-32 rounded-md bg-rail animate-pulse" />
-              ) : comparisonData ? (
-                <table className="w-full text-left border-collapse border border-line rounded-md">
-                  <thead className="bg-surface-muted border-b border-line">
-                    <tr>
-                      <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted">Model</th>
-                      <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right">Predicted</th>
-                      <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right">MAE</th>
-                      <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right">RMSE</th>
-                      <th className="px-4 py-2.5 font-label text-label-sm text-ink-muted text-right">MASE</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {comparisonData.comparisons.map((c) => {
-                      const isSelected = comparisonData.selected_forecast?.model_name === c.model_name;
-                      return (
-                        <tr key={c.model_name} className={isSelected ? 'bg-accent-soft/60' : ''}>
-                          <td className="px-4 py-2.5 font-label text-label-sm text-ink whitespace-nowrap">
-                            {c.model_name}
-                            {isSelected && (
-                              <span className="ml-2 font-mono text-[10.5px] text-accent">SELECTED</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums">
-                            {c.predicted_quantity !== undefined ? Math.round(c.predicted_quantity).toLocaleString('en-IN') : '—'}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums">
-                            {c.mae !== null ? c.mae.toFixed(2) : '—'}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums">
-                            {c.rmse !== null ? c.rmse.toFixed(2) : '—'}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-mono-sm text-right tabular-nums">
-                            {c.mase !== null ? c.mase.toFixed(2) : '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              ) : null}
-            </div>
+            }
+          />
+        ) : !hasAnyStuckStock ? (
+          <FlatEmptyChart
+            title="No stuck stock flagged"
+            body="None of your evaluated products are currently marked as excess, slow-moving, or dead stock."
+          />
+        ) : (
+          <div className="w-full h-[320px] min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart
+                data={stuckStockData}
+                layout="vertical"
+                margin={{ top: 8, right: 32, left: 8, bottom: 8 }}
+                barCategoryGap="30%"
+              >
+                <CartesianGrid horizontal={false} stroke={GRID_LINE} strokeDasharray="3 3" />
+                <XAxis
+                  type="number"
+                  axisLine={{ stroke: '#CFCBC3' }}
+                  tickLine={false}
+                  tickFormatter={(v: number) => (hasStuckValue ? formatAxisINR(v) : `${Math.round(v)}`)}
+                  tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'JetBrains Mono, monospace' }}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  width={130}
+                  tick={{ fill: LABEL_INK, fontSize: 13, fontFamily: 'Public Sans, sans-serif' }}
+                />
+                <Tooltip
+                  cursor={{ fill: '#F2F0EC', opacity: 0.55 }}
+                  content={<StuckStockTooltip />}
+                />
+                <Bar
+                  dataKey={hasStuckValue ? 'value' : 'count'}
+                  name={hasStuckValue ? 'Stock value' : 'Products'}
+                  radius={[0, 3, 3, 0]}
+                  barSize={40}
+                  isAnimationActive={chartAnimActive}
+                  animationDuration={650}
+                  animationEasing="ease-out"
+                >
+                  {stuckStockData.map((entry) => (
+                    <Cell key={entry.key} fill={entry.color} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
           </div>
-        </div>
-      )}
-
-      <ChartTooltip data={tooltip} />
+        )}
+      </section>
     </div>
   );
 };
