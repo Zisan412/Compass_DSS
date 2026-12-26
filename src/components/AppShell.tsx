@@ -33,7 +33,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useCompass();
 
   const [notifOpen, setNotifOpen] = useState(false);
+  const [sidebarTooltip, setSidebarTooltip] = useState<{ label: string; top: number; left: number } | null>(null);
   const notifContainerRef = useRef<HTMLDivElement>(null);
+
+  const showSidebarTooltip = (el: HTMLElement, label: string) => {
+    if (!sidebarCollapsed) return;
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
+    const rect = el.getBoundingClientRect();
+    setSidebarTooltip({
+      label,
+      top: rect.top + rect.height / 2,
+      left: rect.right + 10,
+    });
+  };
+
+  const hideSidebarTooltip = () => {
+    setSidebarTooltip(null);
+  };
+
+  useEffect(() => {
+    if (!sidebarCollapsed) {
+      setSidebarTooltip(null);
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -61,41 +83,37 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         data-collapsed={sidebarCollapsed ? 'true' : undefined}
         className={`w-full ${
           sidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[232px]'
-        } shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:z-20 transition-[width] duration-200`}
+        } shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:z-20 transition-[width] duration-200 ease-out`}
       >
-        <div id="sidebar-top" className={`${sidebarCollapsed ? 'p-3' : 'px-3 py-4 lg:p-5'} flex flex-col gap-4 lg:gap-7 lg:flex-1 lg:min-h-0 lg:overflow-y-auto`}>
-          {/* Brand + Collapse Toggle */}
+        <div
+          id="sidebar-top"
+          className={`px-3 py-4 ${
+            sidebarCollapsed ? 'lg:px-3 lg:py-4' : 'lg:p-5'
+          } flex flex-col gap-4 lg:gap-7 lg:flex-1 lg:min-h-0 lg:overflow-y-auto`}
+        >
+          {/* Brand + Collapse Toggle (stacked with gap when collapsed so logo & toggle never overlap) */}
           <div
             id="sidebar-brand-row"
-            className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between px-1'} gap-2`}
+            className={`flex items-center justify-between px-1 gap-2 ${
+              sidebarCollapsed ? 'lg:flex-col lg:justify-center lg:px-0 lg:gap-2.5' : 'lg:flex-row lg:justify-between lg:px-1'
+            }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className={`flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? 'lg:justify-center' : ''}`}>
               <button
                 id="sidebar-logo-btn"
                 type="button"
-                aria-label={sidebarCollapsed ? 'Open sidebar' : 'Compass'}
-                aria-expanded={!sidebarCollapsed}
-                title={sidebarCollapsed ? 'Open sidebar' : undefined}
-                onClick={() => {
-                  if (sidebarCollapsed) setSidebarCollapsed(false);
-                }}
-                className={`relative ${
-                  sidebarCollapsed ? 'w-8 h-8 cursor-pointer' : 'w-7 h-7 cursor-default'
-                } rounded-md bg-ink text-surface border border-transparent flex items-center justify-center shrink-0 transition-colors duration-200`}
+                aria-label="Compass Home"
+                onClick={() => navigate('home')}
+                onMouseEnter={(e) => showSidebarTooltip(e.currentTarget, 'Compass')}
+                onMouseLeave={hideSidebarTooltip}
+                onFocus={(e) => showSidebarTooltip(e.currentTarget, 'Compass')}
+                onBlur={hideSidebarTooltip}
+                className={`w-7 h-7 ${
+                  sidebarCollapsed ? 'lg:w-8 lg:h-8' : ''
+                } rounded-md bg-ink text-surface flex items-center justify-center shrink-0 transition-opacity hover:opacity-90 cursor-pointer`}
               >
-                <span
-                  id="logo-icon-brand"
-                  className="material-symbols-outlined text-[16px] transition-all duration-200 opacity-100 scale-100"
-                  aria-hidden="true"
-                >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                   explore
-                </span>
-                <span
-                  id="logo-icon-expand"
-                  className="material-symbols-outlined text-[16px] absolute inset-0 flex items-center justify-center transition-all duration-200 opacity-0 scale-75 rotate-12 pointer-events-none"
-                  aria-hidden="true"
-                >
-                  dock_to_left
                 </span>
               </button>
               <div className={`sidebar-label min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
@@ -106,16 +124,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               id="sidebar-toggle"
               type="button"
-              aria-label="Collapse sidebar"
+              aria-label={sidebarCollapsed ? 'Open sidebar' : 'Collapse sidebar'}
               aria-expanded={!sidebarCollapsed}
-              title="Collapse sidebar"
-              onClick={() => setSidebarCollapsed(true)}
-              className={`${
-                sidebarCollapsed ? 'hidden' : 'hidden lg:inline-flex'
-              } items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink hover:bg-surface border border-transparent hover:border-line transition-colors shrink-0 cursor-pointer`}
+              onClick={() => {
+                hideSidebarTooltip();
+                setSidebarCollapsed((prev) => !prev);
+              }}
+              onMouseEnter={(e) =>
+                showSidebarTooltip(e.currentTarget, sidebarCollapsed ? 'Open sidebar' : 'Collapse sidebar')
+              }
+              onMouseLeave={hideSidebarTooltip}
+              onFocus={(e) =>
+                showSidebarTooltip(e.currentTarget, sidebarCollapsed ? 'Open sidebar' : 'Collapse sidebar')
+              }
+              onBlur={hideSidebarTooltip}
+              className={`hidden lg:inline-flex items-center justify-center ${
+                sidebarCollapsed
+                  ? 'w-8 h-8 bg-surface border-line hover:border-line-strong text-ink-muted hover:text-ink'
+                  : 'w-7 h-7 border-transparent hover:border-line hover:bg-surface text-ink-muted hover:text-ink'
+              } rounded-md border transition-colors shrink-0 cursor-pointer`}
             >
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                dock_to_right
+                {sidebarCollapsed ? 'dock_to_left' : 'dock_to_right'}
               </span>
             </button>
           </div>
@@ -128,12 +158,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <button
                   key={item.id}
                   type="button"
-                  title={item.label}
+                  aria-label={sidebarCollapsed ? item.label : undefined}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => navigate(item.id)}
-                  className={`sidebar-nav-link flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-0.5 lg:gap-2.5 min-w-0 ${
-                    sidebarCollapsed ? 'px-1 lg:px-0 lg:justify-center' : 'px-1 lg:px-3'
-                  } py-1.5 lg:py-2 rounded-md font-label text-[10px] leading-[13px] lg:text-label-md transition-all whitespace-nowrap text-center lg:text-left cursor-pointer ${
+                  onMouseEnter={(e) => showSidebarTooltip(e.currentTarget, item.label)}
+                  onMouseLeave={hideSidebarTooltip}
+                  onFocus={(e) => showSidebarTooltip(e.currentTarget, item.label)}
+                  onBlur={hideSidebarTooltip}
+                  className={`sidebar-nav-link flex flex-col lg:flex-row items-center justify-center gap-0.5 lg:gap-2.5 min-w-0 px-1 py-1.5 ${
+                    sidebarCollapsed ? 'lg:px-0 lg:justify-center' : 'lg:px-3 lg:justify-start'
+                  } lg:py-2 rounded-md font-label text-[10px] leading-[13px] lg:text-label-md transition-colors whitespace-nowrap text-center lg:text-left cursor-pointer ${
                     active
                       ? 'bg-surface border border-line text-ink font-semibold shadow-[0_1px_2px_rgba(20,20,23,0.06)]'
                       : 'text-ink-muted hover:bg-surface-muted hover:text-ink border border-transparent'
@@ -155,11 +189,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <button
             id="sidebar-sync"
             type="button"
+            aria-label={`${lastUploadLabel} — Upload new data`}
             onClick={() => navigate('upload')}
+            onMouseEnter={(e) => showSidebarTooltip(e.currentTarget, `${lastUploadLabel} · Import data`)}
+            onMouseLeave={hideSidebarTooltip}
+            onFocus={(e) => showSidebarTooltip(e.currentTarget, `${lastUploadLabel} · Import data`)}
+            onBlur={hideSidebarTooltip}
             className={`hidden lg:flex items-center gap-2 ${
-              sidebarCollapsed ? 'px-0 justify-center' : 'px-3'
-            } py-2 rounded-md bg-surface-muted border border-line hover:border-line-strong hover:bg-surface transition-colors cursor-pointer text-left`}
-            title={`${lastUploadLabel} — Upload new data`}
+              sidebarCollapsed ? 'h-8 w-8 mx-auto px-0 justify-center' : 'px-3 py-2'
+            } rounded-md bg-surface-muted border border-line hover:border-line-strong hover:bg-surface transition-colors cursor-pointer text-left`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-ok animate-sync-pulse shrink-0" />
             <span
@@ -176,14 +214,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div
           id="sidebar-footer"
           ref={notifContainerRef}
-          className={`relative ${
-            sidebarCollapsed ? 'p-3 justify-center' : 'p-4 justify-between'
+          className={`relative p-4 justify-between ${
+            sidebarCollapsed ? 'lg:p-3 lg:justify-center' : 'lg:p-4 lg:justify-between'
           } border-t border-line flex items-center gap-2 ${route === 'profile' ? 'bg-surface-muted' : ''}`}
         >
           <button
             type="button"
-            title="Profile & Settings"
+            aria-label="Profile & Settings"
             onClick={() => navigate('profile')}
+            onMouseEnter={(e) => showSidebarTooltip(e.currentTarget, user.fullName || 'Profile & Settings')}
+            onMouseLeave={hideSidebarTooltip}
+            onFocus={(e) => showSidebarTooltip(e.currentTarget, user.fullName || 'Profile & Settings')}
+            onBlur={hideSidebarTooltip}
             className="flex items-center gap-2.5 min-w-0 hover:opacity-80 transition-opacity text-left cursor-pointer"
           >
             <div
@@ -296,13 +338,23 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div
           id="app-container"
           key={route}
-          className={`animate-page-enter ${
-            sidebarCollapsed ? 'max-w-[1320px]' : 'max-w-[1216px]'
-          } mx-auto px-5 sm:px-6 lg:px-8 py-6 lg:py-7 flex flex-col gap-6`}
+          className={`animate-page-enter w-full ${
+            sidebarCollapsed ? 'max-w-[1380px]' : 'max-w-[1216px]'
+          } mx-auto px-5 sm:px-6 lg:px-8 py-6 lg:py-7 flex flex-col gap-6 transition-[max-width] duration-200 ease-out`}
         >
           {children}
         </div>
       </main>
+
+      {sidebarCollapsed && sidebarTooltip && (
+        <div
+          role="tooltip"
+          className="hidden lg:block fixed z-50 pointer-events-none -translate-y-1/2 px-2.5 py-1 rounded-md bg-ink text-surface font-label text-[12px] leading-tight shadow-sm whitespace-nowrap"
+          style={{ top: sidebarTooltip.top, left: sidebarTooltip.left }}
+        >
+          {sidebarTooltip.label}
+        </div>
+      )}
 
       <ImportModal />
       <SkuDecisionDrawer />

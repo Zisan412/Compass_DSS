@@ -807,7 +807,7 @@ export const HomePage: React.FC = () => {
           }}
           className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
         >
-          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
+          <span className="font-label text-label-sm text-ink-muted leading-snug">
             Products Requiring Attention
           </span>
           <div className="flex items-baseline justify-between gap-2">
@@ -960,7 +960,7 @@ export const HomePage: React.FC = () => {
               <svg
                 key={`${chartPeriod}-${isLineMode ? 'line' : 'bar'}`}
                 viewBox={`0 0 ${svgW} ${svgH}`}
-                className="w-full min-w-[460px] h-[248px] overflow-visible"
+                className="w-full min-w-[320px] sm:min-w-[420px] h-[248px] overflow-visible"
                 role="img"
                 aria-label={
                   isLineMode

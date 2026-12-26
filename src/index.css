@@ -75,24 +75,6 @@
   vertical-align: middle;
 }
 
-#app-sidebar[data-collapsed="true"]:hover #logo-icon-brand,
-#app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-brand {
-  opacity: 0;
-  transform: scale(0.72) rotate(-12deg);
-}
-
-#app-sidebar[data-collapsed="true"]:hover #logo-icon-expand,
-#app-sidebar[data-collapsed="true"] #sidebar-logo-btn:focus-visible #logo-icon-expand {
-  opacity: 1;
-  transform: scale(1) rotate(0deg);
-}
-
-#app-sidebar[data-collapsed="true"]:hover #sidebar-logo-btn {
-  background-color: #FFFFFF;
-  color: #1A1A1D;
-  border-color: #E2DDD5;
-}
-
 /* =========================================================
    Compass Editorial Motion System
    Calm, high-craft exponential easing (cubic-bezier(0.16, 1, 0.3, 1))

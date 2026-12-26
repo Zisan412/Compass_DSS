@@ -54,6 +54,19 @@ interface StoredState {
 }
 
 const STORAGE_KEY = 'compass_editorial_state_v1';
+const SIDEBAR_MANUAL_KEY = 'compass_sidebar_manual_collapsed';
+
+function readInitialSidebarCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_MANUAL_KEY);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+  } catch {
+    // Ignore storage read errors
+  }
+  return window.innerWidth < 1440;
+}
 
 const ROUTE_TO_HASH: Record<RouteId, string> = {
   home: '#/',
@@ -224,7 +237,33 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     return parsedRoute;
   });
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(readInitialSidebarCollapsed);
+
+  const setSidebarCollapsed = useCallback<React.Dispatch<React.SetStateAction<boolean>>>((action) => {
+    setSidebarCollapsedState((prev) => {
+      const next = typeof action === 'function' ? action(prev) : action;
+      try {
+        window.localStorage.setItem(SIDEBAR_MANUAL_KEY, String(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      try {
+        const saved = window.localStorage.getItem(SIDEBAR_MANUAL_KEY);
+        if (saved === 'true' || saved === 'false') return;
+      } catch {
+        // Ignore storage read errors
+      }
+      setSidebarCollapsedState(window.innerWidth < 1440);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [advisorMessages, setAdvisorMessages] = useState<AdvisorMessage[]>(() =>
     INITIAL_ADVISOR_MESSAGES.map((m) =>
       m.id === 'adv-welcome'

@@ -11,7 +11,34 @@ import {
 import { getStoredTokens } from '../api/client';
 import { ImportLoadingOverlay } from '../components/ImportLoadingOverlay';
 import { useCompass } from '../context/CompassContext';
-import { SAMPLE_TALLY_CSV, formatINR } from '../data/compassDemoData';
+import { formatINR } from '../data/compassDemoData';
+
+const SAMPLE_SALES_CSV = [
+  'date,product_name,product_code,category,unit,customer,voucher_type,voucher_no,quantity,rate,value',
+  '2026-01-05,Sample Widget A,DEMO-001,Example Category,Pcs,Demo Customer 1,Sales,DEMO-S-001,10,100,1000',
+  '2026-01-06,Sample Gadget B,DEMO-002,Example Category,Pcs,Demo Customer 2,Sales,DEMO-S-002,5,250,1250',
+  '2026-01-07,Sample Part C,DEMO-003,Example Category,Box,Demo Customer 1,Sales,DEMO-S-003,2,500,1000',
+].join('\n');
+
+const SAMPLE_PURCHASE_CSV = [
+  'date,product_name,product_code,category,unit,supplier,voucher_type,voucher_no,supplier_invoice_no,supplier_invoice_date,quantity,rate,value',
+  '2026-01-02,Sample Widget A,DEMO-001,Example Category,Pcs,Demo Supplier 1,Purchase,DEMO-P-001,INV-DEMO-01,2026-01-02,20,75,1500',
+  '2026-01-03,Sample Gadget B,DEMO-002,Example Category,Pcs,Demo Supplier 2,Purchase,DEMO-P-002,INV-DEMO-02,2026-01-03,10,180,1800',
+  '2026-01-04,Sample Part C,DEMO-003,Example Category,Box,Demo Supplier 1,Purchase,DEMO-P-003,INV-DEMO-03,2026-01-04,8,350,2800',
+].join('\n');
+
+const SAMPLE_STOCK_CSV = [
+  'stock_date,product_name,product_code,category,unit,inwards_qty,inwards_value,outwards_qty,outwards_value,available_quantity,rate,stock_value',
+  '2026-01-31,Sample Widget A,DEMO-001,Example Category,Pcs,20,1500,10,1000,10,75,750',
+  '2026-01-31,Sample Gadget B,DEMO-002,Example Category,Pcs,10,1800,5,1250,5,180,900',
+  '2026-01-31,Sample Part C,DEMO-003,Example Category,Box,8,2800,2,1000,6,350,2100',
+].join('\n');
+
+const SAMPLE_TEMPLATES: Array<{ label: string; filename: string; content: string }> = [
+  { label: 'Sales CSV', filename: 'sample_sales.csv', content: SAMPLE_SALES_CSV },
+  { label: 'Purchase CSV', filename: 'sample_purchase.csv', content: SAMPLE_PURCHASE_CSV },
+  { label: 'Stock CSV', filename: 'sample_stock.csv', content: SAMPLE_STOCK_CSV },
+];
 
 type WizardStep = 1 | 2 | 3 | 4;
 type PreviewTab = 'sales' | 'purchase' | 'inventory';
@@ -511,17 +538,17 @@ export const UploadDataPage: React.FC = () => {
     setUploadError(null);
   };
 
-  const handleDownloadTemplate = () => {
-    const blob = new Blob([SAMPLE_TALLY_CSV], { type: 'text/csv;charset=utf-8;' });
+  const handleDownloadSampleTemplate = (filename: string, content: string) => {
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'compass_tally_template.csv';
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    showToast('Downloaded compass_tally_template.csv');
+    showToast(`Downloaded ${filename}`);
   };
 
   const uploadQueuedFilesToBackend = async (): Promise<boolean> => {
@@ -1034,17 +1061,30 @@ export const UploadDataPage: React.FC = () => {
                   </ul>
                 </div>
 
-                <div className="flex items-center justify-start gap-3 pt-3 border-t border-line">
-                  <button
-                    type="button"
-                    onClick={handleDownloadTemplate}
-                    className="inline-flex items-center gap-1.5 font-label text-label-sm text-accent hover:underline cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      download
-                    </span>
-                    <span>Download CSV Template</span>
-                  </button>
+                <div className="flex flex-col gap-2 pt-3 border-t border-line">
+                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                    {SAMPLE_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.filename}
+                        type="button"
+                        onClick={() => handleDownloadSampleTemplate(tpl.filename, tpl.content)}
+                        className="inline-flex items-center gap-1 font-label text-label-sm text-accent hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                          download
+                        </span>
+                        <span>{tpl.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="font-body text-[12px] leading-[17px] text-ink-muted">
+                    Required: Sales/Purchase (<span className="font-mono text-[11px] text-ink">date</span>,{' '}
+                    <span className="font-mono text-[11px] text-ink">product_name</span>,{' '}
+                    <span className="font-mono text-[11px] text-ink">quantity</span>,{' '}
+                    <span className="font-mono text-[11px] text-ink">value</span>) · Stock (
+                    <span className="font-mono text-[11px] text-ink">product_name</span>,{' '}
+                    <span className="font-mono text-[11px] text-ink">available_quantity</span>).
+                  </p>
                 </div>
               </aside>
             </div>
