@@ -32,9 +32,9 @@ import { AnimatedNumber } from '../components/AnimatedNumber';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { EditorialSelect, type EditorialSelectOption } from '../components/EditorialSelect';
 import { useCompass } from '../context/CompassContext';
-import { formatAxisINR, formatCompactINR, formatQuantity } from '../utils/formatters';
+import { formatAxisINR, formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
 
-type PeriodKey = '3m' | '6m' | '12m' | '24m' | 'all';
+type PeriodKey = '6m' | '12m' | 'all';
 
 // Consistent palette matching HomePage
 const SALES_TEAL = '#0F766E';
@@ -60,13 +60,13 @@ interface PointLabelProps {
   index?: number;
 }
 
-function formatWholeINR(value: number | null | undefined, fallback = '—'): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) {
-    return fallback;
-  }
-  const rounded = Math.round(value);
-  const sign = rounded < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
+interface CustomBarShapeProps {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  fill?: string;
+  index?: number;
 }
 
 interface StockAgingBucket {
@@ -247,20 +247,20 @@ const SalesPurchaseTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }
             <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: SALES_TEAL }} />
             Sales
           </span>
-          <span className="text-ink font-semibold">{formatWholeINR(sales)}</span>
+          <span className="text-ink font-semibold">{formatExactINR(sales, '—')}</span>
         </div>
         <div className="flex items-center justify-between gap-4">
           <span className="inline-flex items-center gap-1.5 font-body text-ink-muted">
             <span className="w-2.5 h-2.5 rounded-[2px] inline-block" style={{ backgroundColor: PURCHASE_GREY }} />
             Purchases
           </span>
-          <span className="text-ink">{formatWholeINR(purchases)}</span>
+          <span className="text-ink">{formatExactINR(purchases, '—')}</span>
         </div>
         <div className="flex items-center justify-between gap-4 border-t border-line pt-1 mt-0.5 text-ink-muted">
           <span className="font-body">Difference</span>
           <span className="text-ink">
             {diff >= 0 ? '+' : ''}
-            {formatWholeINR(diff)}
+            {formatExactINR(diff, '—')}
           </span>
         </div>
       </div>
@@ -289,7 +289,7 @@ const StuckStockTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) =
         <div className="flex items-center justify-between gap-4">
           <span className="font-body text-ink-muted">Stock value</span>
           <span className="text-ink font-semibold">
-            {missingVal > 0 && missingVal === (row.count ?? 0) ? '—' : formatWholeINR(row.value)}
+            {missingVal > 0 && missingVal === (row.count ?? 0) ? '—' : formatExactINR(row.value, '—')}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
@@ -353,11 +353,12 @@ export const InsightsPage: React.FC = () => {
   const [runningAnalysis, setRunningAnalysis] = useState(false);
   const [runningRisk, setRunningRisk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [period, setPeriod] = useState<PeriodKey>('all');
+  const [period, setPeriod] = useState<PeriodKey>('6m');
   const [showAllTop, setShowAllTop] = useState(false);
+  const [hoveredStuckIdx, setHoveredStuckIdx] = useState<number | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
-  const hasLockedAnimationRef = useRef(false);
+  const animTimerRef = useRef<number | null>(null);
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
@@ -468,25 +469,31 @@ export const InsightsPage: React.FC = () => {
   const periodOptions = useMemo<EditorialSelectOption[]>(() => {
     const total = allTrends.length;
     const opts: EditorialSelectOption[] = [];
-    if (total > 3) opts.push({ value: '3m', label: 'Last 3 months' });
     if (total > 6) opts.push({ value: '6m', label: 'Last 6 months' });
     if (total > 12) opts.push({ value: '12m', label: 'Last 12 months' });
-    if (total > 24) opts.push({ value: '24m', label: 'Last 24 months' });
-    opts.push({ value: 'all', label: total > 0 ? `All ${total} months` : 'All months' });
+    opts.push({
+      value: 'all',
+      label:
+        total === 6
+          ? 'Last 6 months'
+          : total === 12
+            ? 'Last 12 months'
+            : total > 0
+              ? `All ${total} months`
+              : 'All months',
+    });
     return opts;
   }, [allTrends.length]);
 
   useEffect(() => {
-    if (!periodOptions.some((o) => o.value === period)) {
+    if (allTrends.length > 0 && !periodOptions.some((o) => o.value === period)) {
       setPeriod('all');
     }
-  }, [period, periodOptions]);
+  }, [allTrends.length, period, periodOptions]);
 
   const periodTrends = useMemo(() => {
-    if (period === '3m') return allTrends.slice(-3);
     if (period === '6m') return allTrends.slice(-6);
     if (period === '12m') return allTrends.slice(-12);
-    if (period === '24m') return allTrends.slice(-24);
     return allTrends;
   }, [allTrends, period]);
 
@@ -496,24 +503,27 @@ export const InsightsPage: React.FC = () => {
   const reorder = reorderSummary?.has_reorder_analysis ? reorderSummary.summary ?? null : null;
   const reorderCount = reorder?.products_requiring_reorder ?? null;
 
-  // --- Summary strip metrics (6-month window from API monthly_trends) ---
-  const recentWindow = useMemo(() => allTrends.slice(-6), [allTrends]);
-  const recentWindowMonths = recentWindow.length;
-  const recentSalesValue = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.sales_value || 0), 0),
-    [recentWindow],
+  // --- Summary strip metrics (matched to selected chart period) ---
+  const periodMonths = periodTrends.length;
+  const isFullPeriod = periodMonths > 0 && periodMonths === allTrends.length;
+  const periodLabelText =
+    periodMonths === 0
+      ? null
+      : isFullPeriod && periodMonths > 12
+        ? `all ${periodMonths} months`
+        : periodMonths === 1
+          ? 'last month'
+          : `last ${periodMonths} months`;
+  const xAxisTickInterval: number | 'preserveEnd' =
+    periodMonths > 12 ? Math.max(1, Math.ceil(periodMonths / 8) - 1) : 'preserveEnd';
+
+  const periodSalesUnits = useMemo(
+    () => periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0),
+    [periodTrends],
   );
-  const recentSalesUnits = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.sales_quantity || 0), 0),
-    [recentWindow],
-  );
-  const recentPurchaseValue = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.purchase_value || 0), 0),
-    [recentWindow],
-  );
-  const recentPurchaseUnits = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
-    [recentWindow],
+  const periodPurchaseUnits = useMemo(
+    () => periodTrends.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
+    [periodTrends],
   );
 
   // --- 1. Demand forecast (actuals cover ALL products; forecast covers only forecasted SKUs, so kept separate) ---
@@ -580,24 +590,25 @@ export const InsightsPage: React.FC = () => {
     if (periodTrends.length > 0) {
       const totalUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
       const avgUnits = Math.round(totalUnits / periodTrends.length);
+      const windowTag = periodLabelText ? ` (${periodLabelText})` : '';
       if (periodTrends.length === allTrends.length) {
         const sellingCount = summary?.active_products ?? 0;
-        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products with sales`;
+        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products${windowTag}`;
       }
       if (periodTrends.length === 1) {
         const sellingCount = periodTrends[0].active_products ?? 0;
-        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products with sales`;
+        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products${windowTag}`;
       }
       const avgSelling = Math.round(
         periodTrends.reduce((s, m) => s + (m.active_products || 0), 0) / periodTrends.length,
       );
-      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)`;
+      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)${windowTag}`;
     }
     if (hasForecast && typeof forecastQtyRaw === 'number') {
       return `Forecast: ${Math.round(forecastQtyRaw).toLocaleString('en-IN')} units for ${forecastLabel}`;
     }
     return 'No demand data available yet';
-  }, [periodTrends, allTrends.length, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
+  }, [periodTrends, allTrends.length, periodLabelText, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
 
   // --- 2. Sales vs Purchases ---
   const salesPurchaseData = useMemo(() => {
@@ -618,27 +629,41 @@ export const InsightsPage: React.FC = () => {
     [salesPurchaseData],
   );
 
-  const salesPurchaseFinding = useMemo(() => {
+  const salesPurchaseSummary = useMemo(() => {
     if (periodTrends.length === 0) {
-      return 'No monthly sales or purchase data yet';
+      return { text: 'No monthly sales or purchase data yet', exactTitle: undefined };
     }
     const salesTotal = periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0);
     const purchTotal = periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0);
     const maxTotal = Math.max(salesTotal, purchTotal);
-    const monthsText = `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
+    const monthsText =
+      periodLabelText ?? `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
     if (maxTotal <= 0) {
-      return `No sales or purchase value recorded (${monthsText})`;
+      return {
+        text: `No sales or purchase value recorded (${monthsText})`,
+        exactTitle: undefined,
+      };
     }
     const diff = salesTotal - purchTotal;
     const pctDiff = Math.abs(diff) / maxTotal;
     if (pctDiff <= 0.02) {
-      return `Sales and purchases were about equal (${monthsText})`;
+      return {
+        text: `Sales and purchases were about equal (${monthsText})`,
+        exactTitle: `Sales ${formatExactINR(salesTotal, '—')} vs Purchases ${formatExactINR(purchTotal, '—')}`,
+      };
     }
     if (diff > 0) {
-      return `Sales exceeded purchases by ${formatWholeINR(diff)} (${monthsText})`;
+      return {
+        text: `Sales exceeded purchases by ${formatCompactINR(diff, '—')} (${monthsText})`,
+        exactTitle: `Sales exceeded purchases by ${formatExactINR(diff, '—')} (${monthsText})`,
+      };
     }
-    return `Purchases exceeded sales by ${formatWholeINR(Math.abs(diff))} (${monthsText})`;
-  }, [periodTrends]);
+    return {
+      text: `Purchases exceeded sales by ${formatCompactINR(Math.abs(diff), '—')} (${monthsText})`,
+      exactTitle: `Purchases exceeded sales by ${formatExactINR(Math.abs(diff), '—')} (${monthsText})`,
+    };
+  }, [periodTrends, periodLabelText]);
+  const salesPurchaseFinding = salesPurchaseSummary.text;
 
   // --- 3. Top 10 products ---
   const top10Products = useMemo(() => {
@@ -661,19 +686,26 @@ export const InsightsPage: React.FC = () => {
     [top10Products],
   );
 
-  const top10Finding = useMemo(() => {
+  const top10Summary = useMemo(() => {
     if (top10Products.length === 0) {
-      return 'No product sales recorded yet';
+      return { text: 'No product sales recorded yet', exactTitle: undefined };
     }
     const topSum = top10Products.reduce((s, p) => s + (p.sales_value || 0), 0);
     const totalSales = summary?.total_sales_value ?? 0;
     const label = top10Products.length === 10 ? 'Top 10 products' : `Top ${top10Products.length} products`;
     if (totalSales > 0) {
       const pct = ((topSum / totalSales) * 100).toFixed(1);
-      return `${label} drove ${pct}% of sales (${formatWholeINR(topSum)})`;
+      return {
+        text: `${label} drove ${pct}% of sales (${formatCompactINR(topSum, '—')})`,
+        exactTitle: `${label} drove ${pct}% of sales (${formatExactINR(topSum, '—')})`,
+      };
     }
-    return `${label} generated ${formatWholeINR(topSum)}`;
+    return {
+      text: `${label} generated ${formatCompactINR(topSum, '—')}`,
+      exactTitle: `${label} generated ${formatExactINR(topSum, '—')}`,
+    };
   }, [top10Products, summary?.total_sales_value]);
+  const top10Finding = top10Summary.text;
 
   // --- 4. Stuck stock: positive stock value by days since last sale (mutually exclusive buckets from server) ---
   const stockAsOfDate =
@@ -770,24 +802,29 @@ export const InsightsPage: React.FC = () => {
   const hasStuckValue = stockAging.hasAnyValue;
   const bucket90Plus = stuckStockData[3];
 
-  const stuckStockFinding = useMemo(() => {
+  const stuckStockSummary = useMemo(() => {
     if (stockAgeingFailed) {
-      return 'Unable to load stock aging summary';
+      return { text: 'Unable to load stock aging summary', exactTitle: undefined };
     }
     if (!stockAsOfDate || !stockAgeingResp?.has_stock_snapshot) {
-      return 'No stock aging data available yet';
+      return { text: 'No stock aging data available yet', exactTitle: undefined };
     }
     if (!hasAnyStuckStock) {
-      return 'No positive stock to age';
+      return { text: 'No positive stock to age', exactTitle: undefined };
     }
     if (bucket90Plus.value > 0) {
-      return `${formatWholeINR(bucket90Plus.value)} has not sold for 90+ days`;
+      return {
+        text: `${formatCompactINR(bucket90Plus.value, '—')} has not sold for 90+ days`,
+        exactTitle: `${formatExactINR(bucket90Plus.value, '—')} has not sold for 90+ days`,
+      };
     }
     if (bucket90Plus.count > 0 && bucket90Plus.missingValueCount === bucket90Plus.count) {
-      return `${bucket90Plus.count.toLocaleString('en-IN')} products haven't sold for 90+ days (value missing)`;
+      const text = `${bucket90Plus.count.toLocaleString('en-IN')} products haven't sold for 90+ days (value missing)`;
+      return { text, exactTitle: text };
     }
-    return 'No stock older than 90 days without a sale';
+    return { text: 'No stock older than 90 days without a sale', exactTitle: undefined };
   }, [stockAsOfDate, stockAgeingResp?.has_stock_snapshot, stockAgeingFailed, hasAnyStuckStock, bucket90Plus]);
+  const stuckStockFinding = stuckStockSummary.text;
 
   const renderStuckColumnLabel = useCallback(
     (props: PointLabelProps & { width?: string | number }) => {
@@ -853,18 +890,49 @@ export const InsightsPage: React.FC = () => {
   useEffect(() => {
     if (prefersReducedMotion) {
       setAllowLoadAnimation(false);
-      hasLockedAnimationRef.current = true;
       return;
     }
-    if (!analytics?.has_analysis || hasLockedAnimationRef.current) return;
-    const timer = window.setTimeout(() => {
+    if (!analytics?.has_analysis) return;
+    setAllowLoadAnimation(true);
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+    }
+    animTimerRef.current = window.setTimeout(() => {
       setAllowLoadAnimation(false);
-      hasLockedAnimationRef.current = true;
-    }, 850);
-    return () => window.clearTimeout(timer);
-  }, [analytics?.has_analysis, prefersReducedMotion]);
+      animTimerRef.current = null;
+    }, 950);
+    return () => {
+      if (animTimerRef.current !== null) {
+        window.clearTimeout(animTimerRef.current);
+        animTimerRef.current = null;
+      }
+    };
+  }, [analytics?.has_analysis, analytics?.analysis_id, period, prefersReducedMotion]);
 
   const chartAnimActive = allowLoadAnimation && !prefersReducedMotion;
+  const chartAnimKey = `${analytics?.analysis_id ?? 'none'}-${period}`;
+
+  const renderStuckBarShape = useCallback(
+    (props: CustomBarShapeProps) => {
+      const { x = 0, y = 0, width = 0, height = 0, fill = PURCHASE_GREY, index = 0 } = props;
+      if (height <= 0 || width <= 0) return <g />;
+      const r = Math.min(3, width / 2, height);
+      const d = `M ${x},${y + height} L ${x},${y + r} Q ${x},${y} ${x + r},${y} L ${x + width - r},${y} Q ${x + width},${y} ${x + width},${y + r} L ${x + width},${y + height} Z`;
+      const isDimmed = hoveredStuckIdx !== null && hoveredStuckIdx !== index;
+      return (
+        <path
+          d={d}
+          fill={fill}
+          className={chartAnimActive ? 'animate-bar-y transition-opacity duration-150' : 'transition-opacity duration-150'}
+          style={{
+            animationDelay: `${index * 65}ms`,
+            opacity: isDimmed ? 0.72 : 1,
+          }}
+        />
+      );
+    },
+    [chartAnimActive, hoveredStuckIdx],
+  );
   const updatedLabel = formatShortDate(analytics?.completed_at || analytics?.created_at);
   const dateRangeLabel =
     summary?.sales_start_date && summary?.sales_end_date
@@ -1067,31 +1135,39 @@ export const InsightsPage: React.FC = () => {
         aria-label="Insights summary metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentSalesValue)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(periodSalesTotal, '—')}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Sales` : 'Recent Sales'}
+            {periodMonths > 0
+              ? isFullPeriod && periodMonths > 12
+                ? `All ${periodMonths}M Sales`
+                : `${periodMonths}-month Sales`
+              : 'Sales'}
           </span>
           <AnimatedNumber
-            value={recentSalesValue}
+            value={periodSalesTotal}
             format={(n) => formatCompactINR(n, '—')}
             className="font-mono text-kpi text-ink tabular-nums tracking-tight"
           />
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(recentSalesUnits, 'units')} sold
+            {formatQuantity(periodSalesUnits, 'units')} sold
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentPurchaseValue)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(periodPurchTotal, '—')}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Purchases` : 'Recent Purchases'}
+            {periodMonths > 0
+              ? isFullPeriod && periodMonths > 12
+                ? `All ${periodMonths}M Purchases`
+                : `${periodMonths}-month Purchases`
+              : 'Purchases'}
           </span>
           <AnimatedNumber
-            value={recentPurchaseValue}
+            value={periodPurchTotal}
             format={(n) => formatCompactINR(n, '—')}
             className="font-mono text-kpi text-ink tabular-nums tracking-tight"
           />
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(recentPurchaseUnits, 'units')} received
+            {formatQuantity(periodPurchaseUnits, 'units')} received
           </span>
         </div>
 
@@ -1201,6 +1277,8 @@ export const InsightsPage: React.FC = () => {
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
+                  interval={xAxisTickInterval}
+                  minTickGap={20}
                   axisLine={{ stroke: '#CFCBC3' }}
                   tickLine={false}
                   tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'Public Sans, sans-serif' }}
@@ -1211,13 +1289,14 @@ export const InsightsPage: React.FC = () => {
                   tickLine={false}
                   tickFormatter={(v: number) => formatCompactUnits(v)}
                   tick={{ fill: AXIS_INK, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
-                  width={50}
+                  width={56}
                 />
                 <Tooltip
                   cursor={DEMAND_TOOLTIP_CURSOR}
                   content={<DemandTooltip />}
                 />
                 <Area
+                  key={`demand-${chartAnimKey}`}
                   type="monotone"
                   dataKey="actualQty"
                   name="Actual sold"
@@ -1228,7 +1307,7 @@ export const InsightsPage: React.FC = () => {
                   activeDot={TEAL_ACTIVE_DOT}
                   label={renderDemandEndLabel}
                   isAnimationActive={chartAnimActive}
-                  animationDuration={600}
+                  animationDuration={800}
                   animationEasing="ease-out"
                 />
               </AreaChart>
@@ -1262,7 +1341,7 @@ export const InsightsPage: React.FC = () => {
           </div>
           <h2
             className="font-display text-[18px] leading-[24px] tracking-[-0.015em] font-semibold text-ink truncate"
-            title={salesPurchaseFinding}
+            title={salesPurchaseSummary.exactTitle ?? salesPurchaseFinding}
           >
             {salesPurchaseFinding}
           </h2>
@@ -1301,6 +1380,8 @@ export const InsightsPage: React.FC = () => {
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
+                  interval={xAxisTickInterval}
+                  minTickGap={20}
                   axisLine={{ stroke: '#CFCBC3' }}
                   tickLine={false}
                   tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'Public Sans, sans-serif' }}
@@ -1312,13 +1393,14 @@ export const InsightsPage: React.FC = () => {
                   tickLine={false}
                   tickFormatter={(v: number) => formatAxisINR(v)}
                   tick={{ fill: AXIS_INK, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
-                  width={62}
+                  width={72}
                 />
                 <Tooltip
                   cursor={DEMAND_TOOLTIP_CURSOR}
                   content={<SalesPurchaseTooltip />}
                 />
                 <Line
+                  key={`sales-${chartAnimKey}`}
                   type="monotone"
                   dataKey="salesValue"
                   name="Sales"
@@ -1327,10 +1409,11 @@ export const InsightsPage: React.FC = () => {
                   dot={TEAL_DOT}
                   activeDot={TEAL_ACTIVE_DOT}
                   isAnimationActive={chartAnimActive}
-                  animationDuration={600}
+                  animationDuration={800}
                   animationEasing="ease-out"
                 />
                 <Line
+                  key={`purch-${chartAnimKey}`}
                   type="monotone"
                   dataKey="purchaseValue"
                   name="Purchases"
@@ -1339,7 +1422,8 @@ export const InsightsPage: React.FC = () => {
                   dot={GREY_DOT}
                   activeDot={GREY_ACTIVE_DOT}
                   isAnimationActive={chartAnimActive}
-                  animationDuration={600}
+                  animationBegin={60}
+                  animationDuration={800}
                   animationEasing="ease-out"
                 />
               </LineChart>
@@ -1365,7 +1449,7 @@ export const InsightsPage: React.FC = () => {
           </div>
           <h2
             className="font-display text-[18px] leading-[24px] tracking-[-0.015em] font-semibold text-ink truncate"
-            title={top10Finding}
+            title={top10Summary.exactTitle ?? top10Finding}
           >
             {top10Finding}
           </h2>
@@ -1398,7 +1482,7 @@ export const InsightsPage: React.FC = () => {
                 return (
                   <div
                     key={product.product_id}
-                    className="flex flex-col gap-1.5 group cursor-default"
+                    className="flex flex-col gap-1.5 group cursor-default rounded-md px-1.5 -mx-1.5 py-1 -my-1 hover:bg-surface-muted/80 transition-colors"
                     onMouseEnter={(e) =>
                       setChartTooltip({
                         title: product.product_name,
@@ -1408,7 +1492,7 @@ export const InsightsPage: React.FC = () => {
                         rows: [
                           {
                             label: 'Sales value',
-                            value: formatWholeINR(product.sales_value, '—'),
+                            value: formatExactINR(product.sales_value, '—'),
                             dotColor: SALES_TEAL,
                             highlight: true,
                           },
@@ -1428,15 +1512,21 @@ export const InsightsPage: React.FC = () => {
                       <span className="font-label text-label-sm text-ink whitespace-nowrap">
                         {product.product_name}
                       </span>
-                      <span className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0">
+                      <span
+                        className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0"
+                        title={formatExactINR(product.sales_value, '—')}
+                      >
                         {formatCompactINR(product.sales_value, '—')}
                       </span>
                     </div>
                     <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                       <div
                         className={`h-full rounded-[2px] ${index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
-                          } ${chartAnimActive ? 'animate-bar-x transition-opacity' : 'transition-opacity'}`}
-                        style={{ width: `${widthPct}%` }}
+                          } ${prefersReducedMotion ? 'transition-opacity' : 'animate-bar-x transition-opacity'}`}
+                        style={{
+                          width: `${widthPct}%`,
+                          animationDelay: `${Math.min(index * 35, 220)}ms`,
+                        }}
                       />
                     </div>
                   </div>
@@ -1453,7 +1543,7 @@ export const InsightsPage: React.FC = () => {
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Stuck stock</span>
           <h2
             className="font-display text-[18px] leading-[24px] tracking-[-0.015em] font-semibold text-ink truncate"
-            title={stuckStockFinding}
+            title={stuckStockSummary.exactTitle ?? stuckStockFinding}
           >
             {stuckStockFinding}
           </h2>
@@ -1541,21 +1631,22 @@ export const InsightsPage: React.FC = () => {
                   tickLine={false}
                   tickFormatter={(v: number) => (hasStuckValue ? formatAxisINR(v) : `${Math.round(v)}`)}
                   tick={{ fill: AXIS_INK, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
-                  width={62}
+                  width={72}
                 />
                 <Tooltip
                   cursor={BAR_TOOLTIP_CURSOR}
                   content={<StuckStockTooltip />}
                 />
                 <Bar
+                  key={`stuck-${analytics?.analysis_id ?? 'none'}`}
                   dataKey={hasStuckValue ? 'value' : 'count'}
                   name={hasStuckValue ? 'Stock value' : 'Products'}
-                  radius={[3, 3, 0, 0]}
                   maxBarSize={76}
                   label={renderStuckColumnLabel}
-                  isAnimationActive={chartAnimActive}
-                  animationDuration={600}
-                  animationEasing="ease-out"
+                  shape={renderStuckBarShape}
+                  isAnimationActive={false}
+                  onMouseEnter={(_data, idx) => setHoveredStuckIdx(idx)}
+                  onMouseLeave={() => setHoveredStuckIdx(null)}
                 >
                   {stuckStockData.map((entry) => (
                     <Cell key={entry.key} fill={entry.color} />

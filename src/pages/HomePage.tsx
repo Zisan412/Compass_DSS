@@ -18,16 +18,7 @@ import { getStoredTokens } from '../api/client';
 import { AnimatedNumber } from '../components/AnimatedNumber';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { useCompass } from '../context/CompassContext';
-import { formatAxisINR, formatCompactINR, formatQuantity } from '../utils/formatters';
-
-function formatWholeINR(value: number | null | undefined, fallback = '—'): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) {
-    return fallback;
-  }
-  const rounded = Math.round(value);
-  const sign = rounded < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
-}
+import { formatAxisINR, formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
 
 interface UrgentRunwayRow {
   productId: number;
@@ -547,7 +538,7 @@ export const HomePage: React.FC = () => {
 
   const svgW = 720;
   const svgH = 248;
-  const padLeft = 60;
+  const padLeft = 68;
   const padRight = 18;
   const padTop = 20;
   const padBottom = 198;
@@ -679,7 +670,7 @@ export const HomePage: React.FC = () => {
         aria-label="Key business metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodSalesValue)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(periodSalesValue, '—')}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             {periodShortLabel ? `Total Sales (${periodShortLabel})` : 'Total Sales'}
           </span>
@@ -705,7 +696,7 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodPurchaseValue)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(periodPurchaseValue, '—')}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             {periodShortLabel ? `Total Purchases (${periodShortLabel})` : 'Total Purchases'}
           </span>
@@ -721,7 +712,7 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(summary.total_stock_value)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_stock_value, '—')}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Current Stock Value</span>
           <div className="flex items-baseline justify-between gap-2">
             <AnimatedNumber
@@ -779,7 +770,14 @@ export const HomePage: React.FC = () => {
                   </span>
                 )}
               </div>
-              <p className="font-body text-body-sm text-ink-muted">
+              <p
+                className="font-body text-body-sm text-ink-muted"
+                title={
+                  avgMonthlySales !== null && peakMonth
+                    ? `Avg ${formatExactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatExactINR(peakMonth.sales_value, '—')})`
+                    : undefined
+                }
+              >
                 {avgMonthlySales !== null && peakMonth
                   ? `${periodText ? `${periodText} · ` : ''}Avg ${formatCompactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatCompactINR(peakMonth.sales_value, '—')}).`
                   : 'Monthly sales and purchase totals from processed uploads.'}
@@ -912,6 +910,7 @@ export const HomePage: React.FC = () => {
                       strokeLinejoin="round"
                       pathLength={1}
                       className="animate-draw-line-fast"
+                      style={{ animationDelay: '60ms' }}
                     />
                     <path
                       d={salesLinePath}
@@ -930,6 +929,10 @@ export const HomePage: React.FC = () => {
                   const isHovered = hoveredTrendIdx === idx;
                   const isPeak = peakMonth && g.month === peakMonth.month;
                   const showLabel = shouldShowXLabel(idx);
+                  const barStaggerMs =
+                    barGroups.length > 1
+                      ? Math.min(36, Math.floor(190 / (barGroups.length - 1)))
+                      : 0;
                   const hitX = isLineMode
                     ? idx === 0
                       ? padLeft
@@ -952,7 +955,7 @@ export const HomePage: React.FC = () => {
                           height={plotH + 4}
                           rx="4"
                           fill="#F2F0EC"
-                          fillOpacity="0.6"
+                          fillOpacity="0.85"
                         />
                       )}
                       {isLineMode && isHovered && (
@@ -974,7 +977,11 @@ export const HomePage: React.FC = () => {
                           height={g.salesH}
                           rx="2"
                           fill="#0F766E"
-                          className="animate-bar-y"
+                          className="animate-bar-y transition-opacity duration-150"
+                          style={{
+                            animationDelay: `${idx * barStaggerMs}ms`,
+                            opacity: hoveredTrendIdx === null || isHovered ? 1 : 0.72,
+                          }}
                         />
                       )}
                       {!isLineMode && g.purchH > 0 && (
@@ -985,7 +992,11 @@ export const HomePage: React.FC = () => {
                           height={g.purchH}
                           rx="2"
                           fill="#71717A"
-                          className="animate-bar-y"
+                          className="animate-bar-y transition-opacity duration-150"
+                          style={{
+                            animationDelay: `${idx * barStaggerMs + 25}ms`,
+                            opacity: hoveredTrendIdx === null || isHovered ? 1 : 0.72,
+                          }}
                         />
                       )}
                       {isLineMode && isHovered && (
@@ -1044,13 +1055,13 @@ export const HomePage: React.FC = () => {
                             rows: [
                               {
                                 label: 'Sales',
-                                value: formatWholeINR(g.sales_value, '—'),
+                                value: formatExactINR(g.sales_value, '—'),
                                 dotColor: '#0F766E',
                                 highlight: true,
                               },
                               {
                                 label: 'Purchases',
-                                value: formatWholeINR(g.purchase_value, '—'),
+                                value: formatExactINR(g.purchase_value, '—'),
                                 dotColor: '#71717A',
                               },
                               {
@@ -1106,7 +1117,7 @@ export const HomePage: React.FC = () => {
                 return (
                   <div
                     key={product.product_id}
-                    className="flex flex-col gap-1.5 group cursor-default"
+                    className="flex flex-col gap-1.5 group cursor-default rounded-md px-1.5 -mx-1.5 py-1 -my-1 hover:bg-surface-muted/80 transition-colors"
                     onMouseEnter={(e) =>
                       setChartTooltip({
                         title: product.product_name,
@@ -1116,7 +1127,7 @@ export const HomePage: React.FC = () => {
                         rows: [
                           {
                             label: 'Sales value',
-                            value: formatWholeINR(product.sales_value, '—'),
+                            value: formatExactINR(product.sales_value, '—'),
                             dotColor: '#0F766E',
                             highlight: true,
                           },
@@ -1141,14 +1152,17 @@ export const HomePage: React.FC = () => {
                       >
                         {product.product_name}
                       </span>
-                      <span className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0">
+                      <span
+                        className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0"
+                        title={formatExactINR(product.sales_value, '—')}
+                      >
                         {formatCompactINR(product.sales_value, '—')}
                       </span>
                     </div>
                     <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                       <div
                         className="animate-bar-x h-full rounded-[2px] bg-[#0F766E]"
-                        style={{ width: `${widthPct}%` }}
+                        style={{ width: `${widthPct}%`, animationDelay: `${index * 45}ms` }}
                       />
                     </div>
                   </div>
@@ -1246,7 +1260,7 @@ export const HomePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {urgentData.rows.map((row) => {
+                {urgentData.rows.map((row, idx) => {
                   const days = row.daysUntilStockout;
                   const barPct =
                     days !== null ? Math.max(0, Math.min(100, (days / runwayWindowDays) * 100)) : 0;
@@ -1288,7 +1302,10 @@ export const HomePage: React.FC = () => {
                             }
                           >
                             {days !== null && barPct > 0 && (
-                              <div className={`animate-bar-x h-full rounded-[2px] ${barColor}`} style={{ width: `${barPct}%` }} />
+                              <div
+                                className={`animate-bar-x h-full rounded-[2px] ${barColor}`}
+                                style={{ width: `${barPct}%`, animationDelay: `${idx * 45}ms` }}
+                              />
                             )}
                             {leadMarkerPct !== null && (
                               <div
@@ -1310,8 +1327,8 @@ export const HomePage: React.FC = () => {
                       </td>
                       <td className="px-5 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap">
                         {row.estCost !== null ? (
-                          <span className="text-ink" title={formatWholeINR(row.estCost)}>
-                            {formatWholeINR(row.estCost)}
+                          <span className="text-ink" title={formatExactINR(row.estCost, '—')}>
+                            {formatExactINR(row.estCost, '—')}
                           </span>
                         ) : row.hasMissingRate ? (
                           <span className="text-ink-subtle font-body text-[12px]">No rate</span>
@@ -1347,8 +1364,10 @@ export const HomePage: React.FC = () => {
                   <>
                     {reorder.products_requiring_reorder.toLocaleString('en-IN')} products need replenishment totaling{' '}
                     {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
-                    {formatWholeINR(reorder.estimated_total_purchase_cost, 'Unavailable')}). Reviewing drafts does
-                    not place supplier orders.
+                    <span title={formatExactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}>
+                      {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}
+                    </span>
+                    ). Reviewing drafts does not place supplier orders.
                   </>
                 ) : (
                   'No products currently fall below their calculated reorder point in this analysis run.'
@@ -1375,9 +1394,16 @@ export const HomePage: React.FC = () => {
                 onClick={() => navigate('recommendations')}
                 className="btn-tactile flex-1 inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
               >
-                <span className="truncate">
+                <span
+                  className="truncate"
+                  title={
+                    reorder.products_requiring_reorder > 0
+                      ? formatExactINR(reorder.estimated_total_purchase_cost, '—')
+                      : undefined
+                  }
+                >
                   {reorder.products_requiring_reorder > 0
-                    ? `Open Recommendations (${formatWholeINR(reorder.estimated_total_purchase_cost, '—')})`
+                    ? `Open Recommendations (${formatCompactINR(reorder.estimated_total_purchase_cost, '—')})`
                     : 'Open Recommendations'}
                 </span>
               </button>
