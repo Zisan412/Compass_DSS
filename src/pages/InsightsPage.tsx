@@ -32,7 +32,7 @@ import { EditorialSelect, type EditorialSelectOption } from '../components/Edito
 import { useCompass } from '../context/CompassContext';
 import { formatAxisINR, formatCompactINR, formatQuantity } from '../utils/formatters';
 
-type PeriodKey = '3m' | '6m' | '12m' | '24m' | 'all';
+type PeriodKey = '6m' | '12m' | 'all';
 
 // Consistent palette matching HomePage
 const SALES_TEAL = '#0F766E';
@@ -371,7 +371,7 @@ export const InsightsPage: React.FC = () => {
   const [runningAnalysis, setRunningAnalysis] = useState(false);
   const [runningRisk, setRunningRisk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [period, setPeriod] = useState<PeriodKey>('all');
+  const [period, setPeriod] = useState<PeriodKey>('6m');
   const [showAllTop, setShowAllTop] = useState(false);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
@@ -493,25 +493,31 @@ export const InsightsPage: React.FC = () => {
   const periodOptions = useMemo<EditorialSelectOption[]>(() => {
     const total = allTrends.length;
     const opts: EditorialSelectOption[] = [];
-    if (total > 3) opts.push({ value: '3m', label: 'Last 3 months' });
     if (total > 6) opts.push({ value: '6m', label: 'Last 6 months' });
     if (total > 12) opts.push({ value: '12m', label: 'Last 12 months' });
-    if (total > 24) opts.push({ value: '24m', label: 'Last 24 months' });
-    opts.push({ value: 'all', label: total > 0 ? `All ${total} months` : 'All months' });
+    opts.push({
+      value: 'all',
+      label:
+        total === 6
+          ? 'Last 6 months'
+          : total === 12
+            ? 'Last 12 months'
+            : total > 0
+              ? `All ${total} months`
+              : 'All months',
+    });
     return opts;
   }, [allTrends.length]);
 
   useEffect(() => {
-    if (!periodOptions.some((o) => o.value === period)) {
+    if (allTrends.length > 0 && !periodOptions.some((o) => o.value === period)) {
       setPeriod('all');
     }
-  }, [period, periodOptions]);
+  }, [allTrends.length, period, periodOptions]);
 
   const periodTrends = useMemo(() => {
-    if (period === '3m') return allTrends.slice(-3);
     if (period === '6m') return allTrends.slice(-6);
     if (period === '12m') return allTrends.slice(-12);
-    if (period === '24m') return allTrends.slice(-24);
     return allTrends;
   }, [allTrends, period]);
 
@@ -521,24 +527,27 @@ export const InsightsPage: React.FC = () => {
   const reorder = reorderSummary?.has_reorder_analysis ? reorderSummary.summary ?? null : null;
   const reorderCount = reorder?.products_requiring_reorder ?? null;
 
-  // --- Summary strip metrics (6-month window from API monthly_trends) ---
-  const recentWindow = useMemo(() => allTrends.slice(-6), [allTrends]);
-  const recentWindowMonths = recentWindow.length;
-  const recentSalesValue = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.sales_value || 0), 0),
-    [recentWindow],
+  // --- Summary strip metrics (matched to selected chart period) ---
+  const periodMonths = periodTrends.length;
+  const isFullPeriod = periodMonths > 0 && periodMonths === allTrends.length;
+  const periodLabelText =
+    periodMonths === 0
+      ? null
+      : isFullPeriod && periodMonths > 12
+        ? `all ${periodMonths} months`
+        : periodMonths === 1
+          ? 'last month'
+          : `last ${periodMonths} months`;
+  const xAxisTickInterval: number | 'preserveEnd' =
+    periodMonths > 12 ? Math.max(1, Math.ceil(periodMonths / 8) - 1) : 'preserveEnd';
+
+  const periodSalesUnits = useMemo(
+    () => periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0),
+    [periodTrends],
   );
-  const recentSalesUnits = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.sales_quantity || 0), 0),
-    [recentWindow],
-  );
-  const recentPurchaseValue = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.purchase_value || 0), 0),
-    [recentWindow],
-  );
-  const recentPurchaseUnits = useMemo(
-    () => recentWindow.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
-    [recentWindow],
+  const periodPurchaseUnits = useMemo(
+    () => periodTrends.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
+    [periodTrends],
   );
 
   // --- 1. Demand forecast (actuals cover ALL products; forecast covers only forecasted SKUs, so kept separate) ---
@@ -605,24 +614,25 @@ export const InsightsPage: React.FC = () => {
     if (periodTrends.length > 0) {
       const totalUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
       const avgUnits = Math.round(totalUnits / periodTrends.length);
+      const windowTag = periodLabelText ? ` (${periodLabelText})` : '';
       if (periodTrends.length === allTrends.length) {
         const sellingCount = summary?.active_products ?? 0;
-        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products with sales`;
+        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products${windowTag}`;
       }
       if (periodTrends.length === 1) {
         const sellingCount = periodTrends[0].active_products ?? 0;
-        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products with sales`;
+        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products${windowTag}`;
       }
       const avgSelling = Math.round(
         periodTrends.reduce((s, m) => s + (m.active_products || 0), 0) / periodTrends.length,
       );
-      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)`;
+      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)${windowTag}`;
     }
     if (hasForecast && typeof forecastQtyRaw === 'number') {
       return `Forecast: ${Math.round(forecastQtyRaw).toLocaleString('en-IN')} units for ${forecastLabel}`;
     }
     return 'No demand data available yet';
-  }, [periodTrends, allTrends.length, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
+  }, [periodTrends, allTrends.length, periodLabelText, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
 
   // --- 2. Sales vs Purchases ---
   const salesPurchaseData = useMemo(() => {
@@ -650,7 +660,8 @@ export const InsightsPage: React.FC = () => {
     const salesTotal = periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0);
     const purchTotal = periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0);
     const maxTotal = Math.max(salesTotal, purchTotal);
-    const monthsText = `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
+    const monthsText =
+      periodLabelText ?? `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
     if (maxTotal <= 0) {
       return `No sales or purchase value recorded (${monthsText})`;
     }
@@ -663,7 +674,7 @@ export const InsightsPage: React.FC = () => {
       return `Sales exceeded purchases by ${formatWholeINR(diff)} (${monthsText})`;
     }
     return `Purchases exceeded sales by ${formatWholeINR(Math.abs(diff))} (${monthsText})`;
-  }, [periodTrends]);
+  }, [periodTrends, periodLabelText]);
 
   // --- 3. Top 10 products ---
   const top10Products = useMemo(() => {
@@ -1122,31 +1133,39 @@ export const InsightsPage: React.FC = () => {
         aria-label="Insights summary metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentSalesValue)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodSalesTotal)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Sales` : 'Recent Sales'}
+            {periodMonths > 0
+              ? isFullPeriod && periodMonths > 12
+                ? `All ${periodMonths}M Sales`
+                : `${periodMonths}-month Sales`
+              : 'Sales'}
           </span>
           <AnimatedNumber
-            value={recentSalesValue}
+            value={periodSalesTotal}
             format={(n) => formatCompactINR(n, '—')}
             className="font-mono text-kpi text-ink tabular-nums tracking-tight"
           />
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(recentSalesUnits, 'units')} sold
+            {formatQuantity(periodSalesUnits, 'units')} sold
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentPurchaseValue)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodPurchTotal)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Purchases` : 'Recent Purchases'}
+            {periodMonths > 0
+              ? isFullPeriod && periodMonths > 12
+                ? `All ${periodMonths}M Purchases`
+                : `${periodMonths}-month Purchases`
+              : 'Purchases'}
           </span>
           <AnimatedNumber
-            value={recentPurchaseValue}
+            value={periodPurchTotal}
             format={(n) => formatCompactINR(n, '—')}
             className="font-mono text-kpi text-ink tabular-nums tracking-tight"
           />
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(recentPurchaseUnits, 'units')} received
+            {formatQuantity(periodPurchaseUnits, 'units')} received
           </span>
         </div>
 
@@ -1256,6 +1275,8 @@ export const InsightsPage: React.FC = () => {
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
+                  interval={xAxisTickInterval}
+                  minTickGap={20}
                   axisLine={{ stroke: '#CFCBC3' }}
                   tickLine={false}
                   tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'Public Sans, sans-serif' }}
@@ -1356,6 +1377,8 @@ export const InsightsPage: React.FC = () => {
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
+                  interval={xAxisTickInterval}
+                  minTickGap={20}
                   axisLine={{ stroke: '#CFCBC3' }}
                   tickLine={false}
                   tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'Public Sans, sans-serif' }}

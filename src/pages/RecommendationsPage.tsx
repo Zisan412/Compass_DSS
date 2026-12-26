@@ -738,7 +738,7 @@ export const RecommendationsPage: React.FC = () => {
     return opts;
   }, [activeTabBaseRows]);
 
-  const showSupplierFilter = supplierOptions.length > 0;
+  const showSupplierFilter = activeTab !== 'check_stock' && supplierOptions.length > 0;
 
   useEffect(() => {
     if (
@@ -769,7 +769,7 @@ export const RecommendationsPage: React.FC = () => {
     const q = search.trim().toLowerCase();
     const filtered = activeTabBaseRows.filter((row) => {
       if (categoryFilter !== 'All Categories' && row.category !== categoryFilter) return false;
-      if (supplierFilter !== 'All Suppliers') {
+      if (activeTab !== 'check_stock' && supplierFilter !== 'All Suppliers') {
         const rowKey = row.supplier?.trim() || NO_SUPPLIER_KEY;
         if (rowKey !== supplierFilter) return false;
       }
@@ -799,6 +799,16 @@ export const RecommendationsPage: React.FC = () => {
         const va = getRowEstValue(a) ?? -1;
         const vb = getRowEstValue(b) ?? -1;
         if (vb !== va) return vb - va;
+        return a.productName.localeCompare(b.productName);
+      });
+      return sorted;
+    }
+
+    if (activeTab === 'check_stock') {
+      sorted.sort((a, b) => {
+        const sa = a.currentStock ?? Number.POSITIVE_INFINITY;
+        const sb = b.currentStock ?? Number.POSITIVE_INFINITY;
+        if (sa !== sb) return sa - sb;
         return a.productName.localeCompare(b.productName);
       });
       return sorted;
@@ -1537,7 +1547,7 @@ export const RecommendationsPage: React.FC = () => {
             />
           )}
 
-          {activeTab !== 'to_order' && (
+          {activeTab !== 'to_order' && activeTab !== 'check_stock' && (
             <EditorialSelect
               ariaLabel="Sort recommendations"
               size="sm"
@@ -1545,10 +1555,7 @@ export const RecommendationsPage: React.FC = () => {
               onChange={(v) => setSortBy(v as SortKey)}
               options={[
                 { value: 'stock_value_desc', label: 'Sort: Stock value' },
-                {
-                  value: 'stock_asc',
-                  label: activeTab === 'check_stock' ? 'Sort: Most negative' : 'Sort: Lowest stock',
-                },
+                { value: 'stock_asc', label: 'Sort: Lowest stock' },
                 { value: 'priority', label: 'Sort: Priority' },
                 { value: 'value_desc', label: 'Sort: Est. value' },
                 { value: 'qty_desc', label: 'Sort: Qty' },
@@ -1899,17 +1906,16 @@ export const RecommendationsPage: React.FC = () => {
                           inventory_2
                         </span>
                         <div className="font-label text-label-md text-ink">
-                          {search || categoryFilter !== 'All Categories' || supplierFilter !== 'All Suppliers'
+                          {search || categoryFilter !== 'All Categories'
                             ? 'No matching products'
                             : 'No negative stock items found'}
                         </div>
-                        {(search || categoryFilter !== 'All Categories' || supplierFilter !== 'All Suppliers') && (
+                        {(search || categoryFilter !== 'All Categories') && (
                           <button
                             type="button"
                             onClick={() => {
                               setSearch('');
                               setCategoryFilter('All Categories');
-                              setSupplierFilter('All Suppliers');
                             }}
                             className="font-label text-label-sm text-accent hover:underline mt-1 cursor-pointer"
                           >

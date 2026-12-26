@@ -97,11 +97,31 @@ export const HomePage: React.FC = () => {
   const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
   const [hoveredMovementKey, setHoveredMovementKey] = useState<string | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
+  const [chartPeriod, setChartPeriod] = useState<'6m' | '12m' | 'all'>('6m');
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
     [uploadBatches],
   );
+
+  const allTrends = useMemo(() => analytics?.monthly_trends || [], [analytics]);
+  const periodOptions = useMemo<{ value: '6m' | '12m' | 'all'; label: string }[]>(() => {
+    const total = allTrends.length;
+    const opts: { value: '6m' | '12m' | 'all'; label: string }[] = [];
+    if (total > 6) opts.push({ value: '6m', label: '6M' });
+    if (total > 12) opts.push({ value: '12m', label: '12M' });
+    opts.push({
+      value: 'all',
+      label: total === 6 ? '6M' : total === 12 ? '12M' : 'All',
+    });
+    return opts;
+  }, [allTrends.length]);
+
+  useEffect(() => {
+    if (allTrends.length > 0 && !periodOptions.some((o) => o.value === chartPeriod)) {
+      setChartPeriod('all');
+    }
+  }, [allTrends.length, chartPeriod, periodOptions]);
 
   const loadHomeData = useCallback(async () => {
     if (!isAuthenticated || !getStoredTokens()) {
@@ -480,8 +500,51 @@ export const HomePage: React.FC = () => {
 
   const totalReorderCount = reorder?.products_requiring_reorder ?? urgentData.totalEligible;
 
-  // Grouped Bar Chart: Monthly Sales vs Purchases
-  const trends = (analytics.monthly_trends || []).slice(-12);
+  // Monthly Sales vs Purchases (default 6M; switch to line chart when > 12 months)
+  const trends =
+    chartPeriod === '6m'
+      ? allTrends.slice(-6)
+      : chartPeriod === '12m'
+        ? allTrends.slice(-12)
+        : allTrends;
+  const isLineMode = trends.length > 12;
+  const selectedMonths = trends.length;
+  const isFullHistory = selectedMonths > 0 && selectedMonths === allTrends.length;
+  const periodShortLabel =
+    selectedMonths > 0
+      ? `${selectedMonths}M`
+      : summary.sales_months_covered > 0
+        ? `${summary.sales_months_covered}M`
+        : null;
+  const periodText =
+    selectedMonths === 0
+      ? null
+      : isFullHistory && selectedMonths > 12
+        ? `All ${selectedMonths} months`
+        : selectedMonths === 1
+          ? 'Last month'
+          : `Last ${selectedMonths} months`;
+  const periodSalesValue =
+    trends.length > 0
+      ? trends.reduce((acc, m) => acc + (m.sales_value || 0), 0)
+      : summary.total_sales_value;
+  const periodSalesQty =
+    trends.length > 0
+      ? trends.reduce((acc, m) => acc + (m.sales_quantity || 0), 0)
+      : summary.total_sales_quantity;
+  const periodPurchaseValue =
+    trends.length > 0
+      ? trends.reduce((acc, m) => acc + (m.purchase_value || 0), 0)
+      : summary.total_purchase_value;
+  const periodPurchaseQty =
+    trends.length > 0
+      ? trends.reduce((acc, m) => acc + (m.purchase_quantity || 0), 0)
+      : summary.total_purchase_quantity;
+  const showFullPeriodGrowth =
+    isFullHistory &&
+    selectedMonths === summary.sales_months_covered &&
+    summary.sales_growth_pct !== null;
+
   const svgW = 720;
   const svgH = 248;
   const padLeft = 60;
@@ -501,7 +564,11 @@ export const HomePage: React.FC = () => {
   const barGap = 4;
 
   const barGroups = trends.map((m, i) => {
-    const centerX = padLeft + groupSlotW * i + groupSlotW / 2;
+    const centerX = isLineMode
+      ? trends.length === 1
+        ? padLeft + plotW / 2
+        : padLeft + (plotW / (trends.length - 1)) * i
+      : padLeft + groupSlotW * i + groupSlotW / 2;
     const salesH = Math.max(0, Math.round(((m.sales_value || 0) / trendScaleMax) * plotH));
     const purchH = Math.max(0, Math.round(((m.purchase_value || 0) / trendScaleMax) * plotH));
     const salesX = Math.round(centerX - barGap / 2 - barW);
@@ -517,6 +584,20 @@ export const HomePage: React.FC = () => {
       purchH,
     };
   });
+
+  const salesLinePath = barGroups
+    .map((g, i) => `${i === 0 ? 'M' : 'L'} ${g.centerX.toFixed(1)} ${g.salesY.toFixed(1)}`)
+    .join(' ');
+  const purchLinePath = barGroups
+    .map((g, i) => `${i === 0 ? 'M' : 'L'} ${g.centerX.toFixed(1)} ${g.purchY.toFixed(1)}`)
+    .join(' ');
+  const labelStep = isLineMode ? Math.max(2, Math.ceil(barGroups.length / 7)) : 1;
+  const shouldShowXLabel = (idx: number): boolean => {
+    if (!isLineMode) return true;
+    const lastIdx = barGroups.length - 1;
+    if (idx === 0 || idx === lastIdx) return true;
+    return idx % labelStep === 0 && lastIdx - idx >= Math.ceil(labelStep / 2);
+  };
 
   const peakMonth =
     trends.length > 0
@@ -598,19 +679,17 @@ export const HomePage: React.FC = () => {
         aria-label="Key business metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(summary.total_sales_value)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodSalesValue)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {summary.sales_months_covered > 0
-              ? `Total Sales (${summary.sales_months_covered}M)`
-              : 'Total Sales'}
+            {periodShortLabel ? `Total Sales (${periodShortLabel})` : 'Total Sales'}
           </span>
           <div className="flex items-baseline justify-between gap-2">
             <AnimatedNumber
-              value={summary.total_sales_value}
+              value={periodSalesValue}
               format={(n) => formatCompactINR(n, '—')}
               className="font-mono text-kpi text-ink tabular-nums tracking-tight"
             />
-            {summary.sales_growth_pct !== null && (
+            {showFullPeriodGrowth && summary.sales_growth_pct !== null && (
               <span
                 className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
                   summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
@@ -622,25 +701,23 @@ export const HomePage: React.FC = () => {
             )}
           </div>
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(summary.total_sales_quantity, 'units')} sold
+            {formatQuantity(periodSalesQty, 'units')} sold
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(summary.total_purchase_value)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodPurchaseValue)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {summary.sales_months_covered > 0
-              ? `Total Purchases (${summary.sales_months_covered}M)`
-              : 'Total Purchases'}
+            {periodShortLabel ? `Total Purchases (${periodShortLabel})` : 'Total Purchases'}
           </span>
           <div className="flex items-baseline justify-between gap-2">
             <AnimatedNumber
-              value={summary.total_purchase_value}
+              value={periodPurchaseValue}
               format={(n) => formatCompactINR(n, '—')}
               className="font-mono text-kpi text-ink tabular-nums tracking-tight"
             />
           </div>
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(summary.total_purchase_quantity, 'units')} received
+            {formatQuantity(periodPurchaseQty, 'units')} received
           </span>
         </div>
 
@@ -689,9 +766,9 @@ export const HomePage: React.FC = () => {
             <div className="flex flex-col gap-0.5 min-w-0">
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <h2 className="font-display text-section-title text-ink whitespace-nowrap">
-                  Monthly Sales vs Purchases
+                  Monthly Sales vs Purchases{periodShortLabel ? ` (${periodShortLabel})` : ''}
                 </h2>
-                {summary.sales_growth_pct !== null && (
+                {showFullPeriodGrowth && summary.sales_growth_pct !== null && (
                   <span
                     className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
                       summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
@@ -704,18 +781,60 @@ export const HomePage: React.FC = () => {
               </div>
               <p className="font-body text-body-sm text-ink-muted">
                 {avgMonthlySales !== null && peakMonth
-                  ? `Avg ${formatCompactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatCompactINR(peakMonth.sales_value, '—')}).`
+                  ? `${periodText ? `${periodText} · ` : ''}Avg ${formatCompactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatCompactINR(peakMonth.sales_value, '—')}).`
                   : 'Monthly sales and purchase totals from processed uploads.'}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {periodOptions.length > 1 && (
+                <div
+                  role="group"
+                  aria-label="Chart time period"
+                  className="inline-flex items-center rounded-md border border-line bg-surface-muted p-0.5"
+                >
+                  {periodOptions.map((opt) => {
+                    const active = chartPeriod === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setHoveredTrendIdx(null);
+                          setChartTooltip(null);
+                          setChartPeriod(opt.value);
+                        }}
+                        className={`px-2 py-0.5 rounded-[4px] font-label text-[12px] transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-surface text-ink font-medium border border-line'
+                            : 'text-ink-muted hover:text-ink border border-transparent'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-accent inline-block" />
+                <span
+                  className={
+                    isLineMode
+                      ? 'w-3 h-[2.5px] rounded-full bg-[#0F766E] inline-block'
+                      : 'w-2.5 h-2.5 rounded-[2px] bg-[#0F766E] inline-block'
+                  }
+                />
                 <span>Sales</span>
               </span>
               <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#9CA3AF] inline-block" />
+                <span
+                  className={
+                    isLineMode
+                      ? 'w-3 h-[2.5px] rounded-full bg-[#71717A] inline-block'
+                      : 'w-2.5 h-2.5 rounded-[2px] bg-[#71717A] inline-block'
+                  }
+                />
                 <span>Purchases</span>
               </span>
               <button
@@ -738,16 +857,21 @@ export const HomePage: React.FC = () => {
               </span>
               <div className="font-label text-label-md text-ink">No monthly trend data yet</div>
               <p className="font-body text-body-sm text-ink-muted max-w-sm">
-                Upload sales and purchase history to display monthly grouped bars.
+                Upload sales and purchase history to display monthly sales and purchase trends.
               </p>
             </div>
           ) : (
             <div className="w-full overflow-x-auto">
               <svg
+                key={`${chartPeriod}-${isLineMode ? 'line' : 'bar'}`}
                 viewBox={`0 0 ${svgW} ${svgH}`}
                 className="w-full min-w-[460px] h-[248px] overflow-visible"
                 role="img"
-                aria-label="Monthly sales versus purchases grouped bar chart"
+                aria-label={
+                  isLineMode
+                    ? 'Monthly sales versus purchases line chart'
+                    : 'Monthly sales versus purchases grouped bar chart'
+                }
               >
                 {[1, 0.66, 0.33, 0].map((ratio) => {
                   const y = Math.round(padBottom - ratio * plotH);
@@ -777,12 +901,50 @@ export const HomePage: React.FC = () => {
                   );
                 })}
 
+                {isLineMode && (
+                  <>
+                    <path
+                      d={purchLinePath}
+                      fill="none"
+                      stroke="#71717A"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pathLength={1}
+                      className="animate-draw-line-fast"
+                    />
+                    <path
+                      d={salesLinePath}
+                      fill="none"
+                      stroke="#0F766E"
+                      strokeWidth="2.25"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pathLength={1}
+                      className="animate-draw-line-fast"
+                    />
+                  </>
+                )}
+
                 {barGroups.map((g, idx) => {
                   const isHovered = hoveredTrendIdx === idx;
                   const isPeak = peakMonth && g.month === peakMonth.month;
+                  const showLabel = shouldShowXLabel(idx);
+                  const hitX = isLineMode
+                    ? idx === 0
+                      ? padLeft
+                      : (barGroups[idx - 1].centerX + g.centerX) / 2
+                    : padLeft + groupSlotW * idx;
+                  const hitEndX = isLineMode
+                    ? idx === barGroups.length - 1
+                      ? svgW - padRight
+                      : (g.centerX + barGroups[idx + 1].centerX) / 2
+                    : padLeft + groupSlotW * (idx + 1);
+                  const hitW = Math.max(8, hitEndX - hitX);
+
                   return (
                     <g key={g.month}>
-                      {isHovered && (
+                      {!isLineMode && isHovered && (
                         <rect
                           x={padLeft + groupSlotW * idx + 2}
                           y={padTop - 4}
@@ -793,7 +955,18 @@ export const HomePage: React.FC = () => {
                           fillOpacity="0.6"
                         />
                       )}
-                      {g.salesH > 0 && (
+                      {isLineMode && isHovered && (
+                        <line
+                          x1={g.centerX}
+                          y1={padTop}
+                          x2={g.centerX}
+                          y2={padBottom}
+                          stroke="#CFCBC3"
+                          strokeDasharray="3 3"
+                          strokeWidth="1"
+                        />
+                      )}
+                      {!isLineMode && g.salesH > 0 && (
                         <rect
                           x={g.salesX}
                           y={g.salesY}
@@ -801,37 +974,63 @@ export const HomePage: React.FC = () => {
                           height={g.salesH}
                           rx="2"
                           fill="#0F766E"
-                          opacity={hoveredTrendIdx === null || isHovered ? 1 : 0.72}
                           className="animate-bar-y"
                         />
                       )}
-                      {g.purchH > 0 && (
+                      {!isLineMode && g.purchH > 0 && (
                         <rect
                           x={g.purchX}
                           y={g.purchY}
                           width={barW}
                           height={g.purchH}
                           rx="2"
-                          fill="#9CA3AF"
-                          opacity={hoveredTrendIdx === null || isHovered ? 0.92 : 0.6}
+                          fill="#71717A"
                           className="animate-bar-y"
                         />
                       )}
-                      <text
-                        x={g.centerX}
-                        y={padBottom + 20}
-                        textAnchor="middle"
-                        fill={isPeak || isHovered ? '#141417' : '#71717A'}
-                        fontSize="11.5"
-                        fontWeight={isPeak || isHovered ? '600' : '400'}
-                        fontFamily="Public Sans, sans-serif"
-                      >
-                        {barGroups.length > 7 ? g.short_label : g.label}
-                      </text>
+                      {isLineMode && isHovered && (
+                        <>
+                          <circle
+                            cx={g.centerX}
+                            cy={g.purchY}
+                            r="4"
+                            fill="#71717A"
+                            stroke="#FFFFFF"
+                            strokeWidth="1.5"
+                          />
+                          <circle
+                            cx={g.centerX}
+                            cy={g.salesY}
+                            r="4.5"
+                            fill="#0F766E"
+                            stroke="#FFFFFF"
+                            strokeWidth="1.5"
+                          />
+                        </>
+                      )}
+                      {showLabel && (
+                        <text
+                          x={g.centerX}
+                          y={padBottom + 20}
+                          textAnchor={
+                            isLineMode && idx === 0
+                              ? 'start'
+                              : isLineMode && idx === barGroups.length - 1
+                                ? 'end'
+                                : 'middle'
+                          }
+                          fill={isPeak || isHovered ? '#141417' : '#71717A'}
+                          fontSize="11.5"
+                          fontWeight={isPeak || isHovered ? '600' : '400'}
+                          fontFamily="Public Sans, sans-serif"
+                        >
+                          {barGroups.length > 7 ? g.short_label : g.label}
+                        </text>
+                      )}
                       <rect
-                        x={padLeft + groupSlotW * idx}
+                        x={hitX}
                         y={padTop - 4}
-                        width={groupSlotW}
+                        width={hitW}
                         height={padBottom - padTop + 28}
                         fill="transparent"
                         className="cursor-pointer"
@@ -852,7 +1051,7 @@ export const HomePage: React.FC = () => {
                               {
                                 label: 'Purchases',
                                 value: formatWholeINR(g.purchase_value, '—'),
-                                dotColor: '#9CA3AF',
+                                dotColor: '#71717A',
                               },
                               {
                                 label: 'Units sold',
@@ -948,9 +1147,7 @@ export const HomePage: React.FC = () => {
                     </div>
                     <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                       <div
-                        className={`animate-bar-x h-full rounded-[2px] transition-opacity ${
-                          index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
-                        }`}
+                        className="animate-bar-x h-full rounded-[2px] bg-[#0F766E]"
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
