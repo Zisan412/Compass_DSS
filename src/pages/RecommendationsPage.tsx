@@ -189,6 +189,85 @@ function buildShortPlainLine(row: UnifiedRow): string {
   return firstSentence.length > 74 ? `${firstSentence.slice(0, 71).trimEnd()}…` : firstSentence;
 }
 
+function getUrgencyDays(row: UnifiedRow): number {
+  if (row.currentStock === 0) return 0;
+  const days = row.stockoutItem?.days_until_stockout;
+  if (days !== null && days !== undefined && Number.isFinite(days)) {
+    return Math.max(0, Math.round(days));
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+function getDaysLeftBadge(row: UnifiedRow): { label: string; className: string } {
+  const toneClass =
+    row.priorityKey === 'CRITICAL'
+      ? 'bg-danger-soft text-danger border-danger/20'
+      : row.priorityKey === 'HIGH'
+        ? 'bg-warn-soft text-warn border-warn/20'
+        : 'bg-rail text-ink-muted border-line';
+
+  if (row.currentStock === 0) {
+    return { label: 'Out of stock', className: toneClass };
+  }
+  const days = row.stockoutItem?.days_until_stockout;
+  if (days !== null && days !== undefined && Number.isFinite(days)) {
+    const rounded = Math.max(0, Math.round(days));
+    if (rounded === 0) {
+      return { label: 'Runs out today', className: toneClass };
+    }
+    return {
+      label: `${rounded} ${rounded === 1 ? 'day' : 'days'} left`,
+      className: toneClass,
+    };
+  }
+  return { label: row.priorityLabel, className: toneClass };
+}
+
+function buildPlainWhySentence(
+  row: UnifiedRow,
+  rec: ReorderRecommendationItem | null | undefined,
+): string {
+  if (row.isNegativeStock) {
+    return 'Current stock is negative, so recount before ordering.';
+  }
+  if (row.needsReorder) {
+    if (row.currentStock === 0) {
+      return 'This product is out of stock and needs to be reordered.';
+    }
+    const days = row.stockoutItem?.days_until_stockout;
+    if (days !== null && days !== undefined && Number.isFinite(days)) {
+      const rounded = Math.max(0, Math.round(days));
+      if (rounded === 0) {
+        return 'At the current sales pace, stock could run out today.';
+      }
+      return `At the current sales pace, stock runs out in about ${rounded} ${rounded === 1 ? 'day' : 'days'}.`;
+    }
+    const rop = rec?.reorder_point ?? row.reorderItem?.reorder_point;
+    if (rop !== null && rop !== undefined && Number.isFinite(rop)) {
+      return `Current stock is below the reorder point of ${formatQuantity(rop, row.unit)}.`;
+    }
+    return 'Current stock is low relative to recent demand.';
+  }
+  if (row.deadItem) {
+    return row.deadItem.days_without_sale !== null
+      ? `No sales were recorded in the last ${row.deadItem.days_without_sale.toLocaleString('en-IN')} days.`
+      : 'No sales were recorded across the review period.';
+  }
+  if (row.excessItem) {
+    return Number.isFinite(row.excessItem.stock_cover_days)
+      ? `Current stock covers about ${Math.round(row.excessItem.stock_cover_days)} days of demand, above target.`
+      : 'Current stock exceeds the target cover limit.';
+  }
+  if (row.slowItem) {
+    return row.slowItem.days_without_sale !== null
+      ? `No sale was recorded in the last ${row.slowItem.days_without_sale.toLocaleString('en-IN')} days.`
+      : 'Recent sales pace is slow compared to stock on hand.';
+  }
+  const raw = (rec?.reason || row.reason || 'Sufficient stock is on hand.').trim();
+  const firstSentence = raw.split(/\.\s+/)[0]?.trim() || raw;
+  return firstSentence.endsWith('.') ? firstSentence : `${firstSentence}.`;
+}
+
 function escapeCsvCell(value: string | number | null | undefined): string {
   const s = value === null || value === undefined ? '' : String(value);
   if (/[",\n\r]/.test(s)) {
@@ -256,11 +335,11 @@ export const RecommendationsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<RecWorkspaceTab>(getInitialTabFromStorage);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All Categories');
-  const [selectedSupplierFilter, setSelectedSupplierFilter] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<SortKey>('priority');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ROWS);
 
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  // To Order rows are ticked by default; track only unticked product IDs
+  const [excludedOrderIds, setExcludedOrderIds] = useState<Set<number>>(new Set());
   const [qtyOverrides, setQtyOverrides] = useState<Record<number, number>>({});
 
   const [drawerProductId, setDrawerProductId] = useState<number | null>(null);
@@ -713,51 +792,8 @@ export const RecommendationsPage: React.FC = () => {
   }, [showCategoryFilter, categoryFilter]);
 
   useEffect(() => {
-    if (activeTab !== 'to_order' && selectedSupplierFilter !== null) {
-      setSelectedSupplierFilter(null);
-    }
-  }, [activeTab, selectedSupplierFilter]);
-
-  useEffect(() => {
     setVisibleLimit(INITIAL_VISIBLE_ROWS);
-  }, [activeTab, search, categoryFilter, selectedSupplierFilter, sortBy]);
-
-  const supplierOrderBreakdown = useMemo(() => {
-    const map = new Map<
-      string,
-      { key: string; label: string; value: number; count: number; unpricedCount: number; hasSupplier: boolean }
-    >();
-    for (const row of tabBuckets.toOrder) {
-      const hasSupplier = Boolean(row.supplier && row.supplier.trim());
-      const key = hasSupplier ? row.supplier!.trim() : '__NO_SUPPLIER__';
-      const label = hasSupplier ? row.supplier!.trim() : 'No supplier recorded';
-      const existing = map.get(key) || {
-        key,
-        label,
-        value: 0,
-        count: 0,
-        unpricedCount: 0,
-        hasSupplier,
-      };
-      existing.count += 1;
-      const val = getRowEstValue(row);
-      if (val !== null && Number.isFinite(val)) {
-        existing.value += val;
-      } else {
-        existing.unpricedCount += 1;
-      }
-      map.set(key, existing);
-    }
-    return Array.from(map.values()).sort((a, b) => {
-      if (b.value !== a.value) return b.value - a.value;
-      return b.count - a.count;
-    });
-  }, [tabBuckets.toOrder, getRowEstValue]);
-
-  const maxSupplierValue = useMemo(
-    () => Math.max(1, ...supplierOrderBreakdown.map((s) => s.value)),
-    [supplierOrderBreakdown],
-  );
+  }, [activeTab, search, categoryFilter, sortBy]);
 
   const filteredRows = useMemo(() => {
     const base =
@@ -771,10 +807,6 @@ export const RecommendationsPage: React.FC = () => {
 
     const q = search.trim().toLowerCase();
     const filtered = base.filter((row) => {
-      if (activeTab === 'to_order' && selectedSupplierFilter) {
-        const rowKey = row.supplier && row.supplier.trim() ? row.supplier.trim() : '__NO_SUPPLIER__';
-        if (rowKey !== selectedSupplierFilter) return false;
-      }
       if (categoryFilter !== 'All Categories' && row.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -786,6 +818,22 @@ export const RecommendationsPage: React.FC = () => {
     });
 
     const sorted = [...filtered];
+    if (activeTab === 'to_order') {
+      sorted.sort((a, b) => {
+        const pa = PRIORITY_RANK[a.priorityKey] ?? 9;
+        const pb = PRIORITY_RANK[b.priorityKey] ?? 9;
+        if (pa !== pb) return pa - pb;
+        const da = getUrgencyDays(a);
+        const db = getUrgencyDays(b);
+        if (da !== db) return da - db;
+        const va = getRowEstValue(a) ?? -1;
+        const vb = getRowEstValue(b) ?? -1;
+        if (vb !== va) return vb - va;
+        return a.productName.localeCompare(b.productName);
+      });
+      return sorted;
+    }
+
     sorted.sort((a, b) => {
       if (sortBy === 'value_desc') {
         return (getRowEstValue(b) ?? -1) - (getRowEstValue(a) ?? -1);
@@ -808,7 +856,69 @@ export const RecommendationsPage: React.FC = () => {
     });
 
     return sorted;
-  }, [activeTab, tabBuckets, search, categoryFilter, selectedSupplierFilter, sortBy, getRowEstValue, getEffectiveQty]);
+  }, [activeTab, tabBuckets, search, categoryFilter, sortBy, getRowEstValue, getEffectiveQty]);
+
+  const supplierOrderCards = useMemo(() => {
+    if (activeTab !== 'to_order') return [];
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        label: string;
+        hasSupplier: boolean;
+        rows: UnifiedRow[];
+        tickedRows: UnifiedRow[];
+        tickedValue: number;
+        tickedUnpricedCount: number;
+        minPriorityRank: number;
+        minUrgencyDays: number;
+      }
+    >();
+
+    for (const row of filteredRows) {
+      const hasSupplier = Boolean(row.supplier && row.supplier.trim());
+      const key = hasSupplier ? row.supplier!.trim() : '__NO_SUPPLIER__';
+      const label = hasSupplier ? row.supplier!.trim() : 'No supplier recorded';
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          key,
+          label,
+          hasSupplier,
+          rows: [],
+          tickedRows: [],
+          tickedValue: 0,
+          tickedUnpricedCount: 0,
+          minPriorityRank: Number.POSITIVE_INFINITY,
+          minUrgencyDays: Number.POSITIVE_INFINITY,
+        };
+        groups.set(key, group);
+      }
+
+      group.rows.push(row);
+      const rank = PRIORITY_RANK[row.priorityKey] ?? 9;
+      if (rank < group.minPriorityRank) group.minPriorityRank = rank;
+      const urgencyDays = getUrgencyDays(row);
+      if (urgencyDays < group.minUrgencyDays) group.minUrgencyDays = urgencyDays;
+
+      if (!excludedOrderIds.has(row.productId)) {
+        group.tickedRows.push(row);
+        const val = getRowEstValue(row);
+        if (val !== null && Number.isFinite(val)) {
+          group.tickedValue += val;
+        } else if (getEffectiveQty(row) > 0) {
+          group.tickedUnpricedCount += 1;
+        }
+      }
+    }
+
+    return Array.from(groups.values()).sort((a, b) => {
+      if (a.minPriorityRank !== b.minPriorityRank) return a.minPriorityRank - b.minPriorityRank;
+      if (a.minUrgencyDays !== b.minUrgencyDays) return a.minUrgencyDays - b.minUrgencyDays;
+      if (b.tickedValue !== a.tickedValue) return b.tickedValue - a.tickedValue;
+      return a.label.localeCompare(b.label);
+    });
+  }, [activeTab, filteredRows, excludedOrderIds, getRowEstValue, getEffectiveQty]);
 
   const visibleRows = useMemo(
     () => filteredRows.slice(0, visibleLimit),
@@ -854,55 +964,27 @@ export const RecommendationsPage: React.FC = () => {
     };
   }, [tabBuckets, getRowEstValue, riskLatest, analytics?.summary?.negative_stock_count]);
 
-  // Selection helpers (negative stock rows can never be selected for PO)
-  const selectableFiltered = useMemo(
-    () => filteredRows.filter((r) => !r.isNegativeStock),
-    [filteredRows],
-  );
-
-  const allSelectableChecked =
-    selectableFiltered.length > 0 && selectableFiltered.every((r) => selectedIds.has(r.productId));
-
-  const toggleSelectAll = () => {
-    setSelectedIds((prev) => {
+  const toggleOrderRow = (productId: number) => {
+    setExcludedOrderIds((prev) => {
       const next = new Set(prev);
-      if (allSelectableChecked) {
-        for (const r of selectableFiltered) next.delete(r.productId);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  };
+
+  const toggleSupplierCard = (rows: UnifiedRow[]) => {
+    const allTicked = rows.length > 0 && rows.every((r) => !excludedOrderIds.has(r.productId));
+    setExcludedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (allTicked) {
+        for (const r of rows) next.add(r.productId);
       } else {
-        for (const r of selectableFiltered) next.add(r.productId);
+        for (const r of rows) next.delete(r.productId);
       }
       return next;
     });
   };
-
-  const toggleSelectRow = (row: UnifiedRow) => {
-    if (row.isNegativeStock) return;
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(row.productId)) next.delete(row.productId);
-      else next.add(row.productId);
-      return next;
-    });
-  };
-
-  const selectedRows = useMemo(
-    () => unifiedRows.filter((r) => !r.isNegativeStock && selectedIds.has(r.productId)),
-    [unifiedRows, selectedIds],
-  );
-
-  const stickyStats = useMemo(() => {
-    let totalValue = 0;
-    let unpricedCount = 0;
-    for (const r of selectedRows) {
-      const qty = getEffectiveQty(r);
-      if (qty > 0 && r.unitRate !== null && Number.isFinite(r.unitRate)) {
-        totalValue += qty * r.unitRate;
-      } else if (qty > 0) {
-        unpricedCount += 1;
-      }
-    }
-    return { count: selectedRows.length, totalValue, unpricedCount };
-  }, [selectedRows, getEffectiveQty]);
 
   const handleQtyChange = (productId: number, raw: string) => {
     if (raw === '') {
@@ -914,9 +996,9 @@ export const RecommendationsPage: React.FC = () => {
     setQtyOverrides((prev) => ({ ...prev, [productId]: Math.round(parsed) }));
   };
 
-  const handleDownloadCsv = () => {
-    if (selectedRows.length === 0) {
-      showToast('Select at least one product to download a PO CSV.');
+  const handleDownloadSupplierCsv = (supplierLabel: string, rowsToExport: UnifiedRow[]) => {
+    if (rowsToExport.length === 0) {
+      showToast('Tick at least one item to download a CSV.');
       return;
     }
     const header = [
@@ -929,12 +1011,12 @@ export const RecommendationsPage: React.FC = () => {
       'unit',
       'est_unit_rate',
       'est_total_value',
-      'priority',
+      'urgency',
       'reason',
     ];
     const lines = [
       header.join(','),
-      ...selectedRows.map((row) => {
+      ...rowsToExport.map((row) => {
         const qty = getEffectiveQty(row);
         const totalVal =
           qty > 0 && row.unitRate !== null && Number.isFinite(row.unitRate)
@@ -950,7 +1032,7 @@ export const RecommendationsPage: React.FC = () => {
           row.unit || '',
           row.unitRate ?? '',
           totalVal,
-          row.priorityLabel,
+          getDaysLeftBadge(row).label,
           row.reason,
         ]
           .map(escapeCsvCell)
@@ -962,33 +1044,43 @@ export const RecommendationsPage: React.FC = () => {
     const a = document.createElement('a');
     a.href = url;
     const aid = reorderLatest?.analysis_id || riskLatest?.analysis_id || analytics?.analysis_id || 'latest';
-    a.download = `compass_po_${aid}.csv`;
+    const slug =
+      supplierLabel
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40) || 'supplier';
+    a.download = `compass_po_${slug}_${aid}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast(`Downloaded PO CSV for ${selectedRows.length} selected items.`);
+    showToast(`Downloaded CSV for ${supplierLabel} (${rowsToExport.length} ${rowsToExport.length === 1 ? 'item' : 'items'}).`);
   };
 
-  const handleCopyList = async () => {
-    if (selectedRows.length === 0) {
-      showToast('Select at least one product to copy.');
+  const handleCopySupplierOrder = async (
+    supplierLabel: string,
+    rowsToExport: UnifiedRow[],
+    totalValue: number,
+    unpricedCount: number,
+  ) => {
+    if (rowsToExport.length === 0) {
+      showToast('Tick at least one item to copy.');
       return;
     }
-    const lines = selectedRows.map((row) => {
+    const lines = rowsToExport.map((row) => {
       const qty = getEffectiveQty(row);
       const unitPart = row.unit ? ` ${row.unit}` : '';
       const valPart =
         qty > 0 && row.unitRate !== null && Number.isFinite(row.unitRate)
           ? ` (${formatWholeINR(qty * row.unitRate)})`
           : '';
-      const supplierPart = row.supplier ? ` — ${row.supplier}` : '';
-      return `${row.productName}: ${qty.toLocaleString('en-IN')}${unitPart}${valPart}${supplierPart}`;
+      return `${row.productName}: ${qty.toLocaleString('en-IN')}${unitPart}${valPart}`;
     });
     const text = [
-      `COMPASS Draft Purchase List (${selectedRows.length} items)`,
-      `Estimated total: ${formatWholeINR(stickyStats.totalValue)}${
-        stickyStats.unpricedCount > 0 ? ` (${stickyStats.unpricedCount} unpriced)` : ''
+      `${supplierLabel} — Purchase Order (${rowsToExport.length} ${rowsToExport.length === 1 ? 'item' : 'items'})`,
+      `Estimated total: ${formatWholeINR(totalValue)}${
+        unpricedCount > 0 ? ` (${unpricedCount} missing rate)` : ''
       }`,
       '',
       ...lines,
@@ -1007,7 +1099,7 @@ export const RecommendationsPage: React.FC = () => {
       copied = copyTextFallback(text);
     }
     if (copied) {
-      showToast(`Copied ${selectedRows.length} items to clipboard.`);
+      showToast(`Copied ${rowsToExport.length} ${rowsToExport.length === 1 ? 'item' : 'items'} for ${supplierLabel}.`);
     } else {
       showToast('Clipboard access blocked in this browser window.');
     }
@@ -1171,7 +1263,7 @@ export const RecommendationsPage: React.FC = () => {
   }
 
   return (
-    <div className={`flex flex-col gap-6 min-w-0 ${stickyStats.count > 0 ? 'pb-20' : 'pb-6'}`}>
+    <div className="flex flex-col gap-6 min-w-0 pb-6">
       {/* Header matching HomePage */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
@@ -1374,37 +1466,282 @@ export const RecommendationsPage: React.FC = () => {
             />
           )}
 
-          <EditorialSelect
-            ariaLabel="Sort recommendations"
-            size="sm"
-            value={sortBy}
-            onChange={(v) => setSortBy(v as SortKey)}
-            options={[
-              { value: 'priority', label: 'Sort: Priority' },
-              { value: 'value_desc', label: 'Sort: Est. value' },
-              { value: 'qty_desc', label: 'Sort: Qty' },
-              { value: 'stock_asc', label: 'Sort: Lowest stock' },
-              { value: 'name_asc', label: 'Sort: Name' },
-            ]}
-            className="min-w-[148px]"
-          />
+          {activeTab !== 'to_order' && (
+            <EditorialSelect
+              ariaLabel="Sort recommendations"
+              size="sm"
+              value={sortBy}
+              onChange={(v) => setSortBy(v as SortKey)}
+              options={[
+                { value: 'priority', label: 'Sort: Priority' },
+                { value: 'value_desc', label: 'Sort: Est. value' },
+                { value: 'qty_desc', label: 'Sort: Qty' },
+                { value: 'stock_asc', label: 'Sort: Lowest stock' },
+                { value: 'name_asc', label: 'Sort: Name' },
+              ]}
+              className="min-w-[148px]"
+            />
+          )}
         </div>
       </section>
 
-      {/* To Order tab: 70% table / 30% supplier panel (stacked on small screens). Other tabs: full width */}
-      <div
-        className={
-          activeTab === 'to_order'
-            ? 'grid grid-cols-1 lg:grid-cols-10 gap-4 items-start min-w-0'
-            : 'flex flex-col min-w-0'
-        }
-      >
-        {/* Table card */}
-        <section
-          className={`bg-surface border border-line rounded-lg flex flex-col min-w-0 ${
-            activeTab === 'to_order' ? 'lg:col-span-7' : 'w-full'
-          }`}
-        >
+      {/* To Order tab: full-width supplier cards, most urgent first */}
+      {activeTab === 'to_order' ? (
+        <div className="flex flex-col gap-4 min-w-0">
+          {supplierOrderCards.length === 0 ? (
+            <section className="bg-surface border border-line rounded-lg px-5 py-14 text-center">
+              <div className="flex flex-col items-center gap-1.5">
+                <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
+                  inventory_2
+                </span>
+                <div className="font-label text-label-md text-ink">
+                  {search || categoryFilter !== 'All Categories'
+                    ? 'No matching products'
+                    : 'No products need reordering right now'}
+                </div>
+                {(search || categoryFilter !== 'All Categories') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setCategoryFilter('All Categories');
+                    }}
+                    className="font-label text-label-sm text-accent hover:underline mt-1 cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </section>
+          ) : (
+            supplierOrderCards.map((card) => {
+              const allTicked = card.tickedRows.length === card.rows.length;
+              const noneTicked = card.tickedRows.length === 0;
+              return (
+                <section
+                  key={card.key}
+                  aria-label={card.label}
+                  className="bg-surface border border-line rounded-lg overflow-hidden min-w-0"
+                >
+                  {/* Supplier card header */}
+                  <header className="px-5 py-3.5 border-b border-line bg-surface-muted/50 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        aria-label={`Toggle all items for ${card.label}`}
+                        checked={allTicked}
+                        onChange={() => toggleSupplierCard(card.rows)}
+                        className="shrink-0 cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
+                          <h2
+                            className={`font-display text-section-title truncate ${
+                              card.hasSupplier ? 'text-ink' : 'text-ink-muted'
+                            }`}
+                          >
+                            {card.label}
+                          </h2>
+                          <span className="font-body text-body-sm text-ink-muted tabular-nums whitespace-nowrap">
+                            {allTicked
+                              ? `${card.rows.length.toLocaleString('en-IN')} ${card.rows.length === 1 ? 'item' : 'items'}`
+                              : `${card.tickedRows.length.toLocaleString('en-IN')} of ${card.rows.length.toLocaleString('en-IN')} ticked`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <div className="text-right tabular-nums" title={formatExactINR(card.tickedValue)}>
+                        <div className="font-mono text-[15px] font-semibold text-ink whitespace-nowrap">
+                          {noneTicked
+                            ? '₹0'
+                            : card.tickedValue > 0
+                              ? formatWholeINR(card.tickedValue)
+                              : '—'}
+                        </div>
+                        {card.tickedUnpricedCount > 0 && (
+                          <div className="font-body text-[11.5px] text-ink-muted whitespace-nowrap">
+                            {card.tickedUnpricedCount.toLocaleString('en-IN')} missing rate
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={noneTicked}
+                          onClick={() =>
+                            void handleCopySupplierOrder(
+                              card.label,
+                              card.tickedRows,
+                              card.tickedValue,
+                              card.tickedUnpricedCount,
+                            )
+                          }
+                          className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-sm disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            content_copy
+                          </span>
+                          <span>Copy order</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={noneTicked}
+                          onClick={() => handleDownloadSupplierCsv(card.label, card.tickedRows)}
+                          className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-sm disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            download
+                          </span>
+                          <span>Download CSV</span>
+                        </button>
+                      </div>
+                    </div>
+                  </header>
+
+                  {/* Supplier items table */}
+                  <div className="w-full overflow-x-auto">
+                    <table className="w-full border-collapse text-left min-w-[640px]">
+                      <thead>
+                        <tr className="border-b border-line bg-surface">
+                          <th className="w-10 px-4 py-2 text-center">
+                            <span className="sr-only">Include</span>
+                          </th>
+                          <th className="px-3 py-2 font-label text-label-sm text-ink-muted font-medium">Product</th>
+                          <th className="px-3 py-2 font-label text-label-sm text-ink-muted font-medium w-[132px]">
+                            Stockout
+                          </th>
+                          <th className="px-3 py-2 font-label text-label-sm text-ink-muted font-medium text-right w-[116px]">
+                            Stock
+                          </th>
+                          <th className="px-3 py-2 font-label text-label-sm text-ink-muted font-medium text-right w-[108px]">
+                            Qty
+                          </th>
+                          <th className="px-5 py-2 font-label text-label-sm text-ink-muted font-medium text-right w-[120px]">
+                            Value
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {card.rows.map((row) => {
+                          const isTicked = !excludedOrderIds.has(row.productId);
+                          const qty = getEffectiveQty(row);
+                          const estValue = getRowEstValue(row);
+                          const badge = getDaysLeftBadge(row);
+                          const rop = row.reorderItem?.reorder_point ?? null;
+                          const showStockBar =
+                            row.currentStock !== null &&
+                            rop !== null &&
+                            Number.isFinite(rop) &&
+                            rop > 0;
+                          const rawStockPct =
+                            showStockBar && rop && row.currentStock !== null
+                              ? Math.round((row.currentStock / rop) * 100)
+                              : 0;
+                          const stockBarWidthPct =
+                            row.currentStock !== null && row.currentStock <= 0
+                              ? 0
+                              : Math.max(4, Math.min(100, rawStockPct));
+                          const stockBarColor =
+                            row.priorityKey === 'CRITICAL'
+                              ? 'bg-danger'
+                              : row.priorityKey === 'HIGH'
+                                ? 'bg-warn'
+                                : 'bg-[#9CA3AF]';
+
+                          return (
+                            <tr
+                              key={row.productId}
+                              onClick={() => void openDrawer(row)}
+                              className={`hover:bg-surface-muted/80 transition-colors cursor-pointer ${
+                                isTicked ? '' : 'opacity-55'
+                              }`}
+                            >
+                              <td
+                                className="px-4 py-3 text-center"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Include ${row.productName} in order`}
+                                  checked={isTicked}
+                                  onChange={() => toggleOrderRow(row.productId)}
+                                  className="cursor-pointer"
+                                />
+                              </td>
+
+                              <td className="px-3 py-3 min-w-[200px] max-w-[440px]">
+                                <div className="font-label text-label-md text-ink truncate" title={row.productName}>
+                                  {row.productName}
+                                </div>
+                              </td>
+
+                              <td className="px-3 py-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-sm border font-label text-[12px] font-medium whitespace-nowrap ${badge.className}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </td>
+
+                              <td className="px-3 py-3 text-right whitespace-nowrap">
+                                <div className="font-mono text-mono-sm tabular-nums text-ink">
+                                  {row.currentStock !== null
+                                    ? formatQuantity(row.currentStock, row.unit)
+                                    : '—'}
+                                </div>
+                                {showStockBar && (
+                                  <div
+                                    className="mt-1.5 h-1 w-[76px] ml-auto rounded-full bg-rail overflow-hidden"
+                                    title={`Stock ${formatQuantity(row.currentStock, row.unit)} vs reorder point ${formatQuantity(rop, row.unit)} (${Math.max(0, rawStockPct)}%)`}
+                                  >
+                                    <div
+                                      className={`h-full rounded-full ${stockBarColor}`}
+                                      style={{ width: `${stockBarWidthPct}%` }}
+                                    />
+                                  </div>
+                                )}
+                              </td>
+
+                              <td
+                                className="px-3 py-3 text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1}
+                                  aria-label={`Order quantity for ${row.productName}`}
+                                  value={qty}
+                                  onChange={(e) => handleQtyChange(row.productId, e.target.value)}
+                                  className="w-20 px-2 py-1 text-right rounded-sm border border-line bg-surface font-mono text-mono-sm text-ink tabular-nums focus:outline-none focus:border-ink/40"
+                                />
+                              </td>
+
+                              <td
+                                className={`px-5 py-3 text-right font-mono text-mono-sm tabular-nums whitespace-nowrap ${
+                                  isTicked ? 'text-ink' : 'text-ink-subtle line-through'
+                                }`}
+                                title={estValue !== null ? formatExactINR(estValue) : undefined}
+                              >
+                                {estValue !== null ? formatCompactINR(estValue, '—') : '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        /* Other tabs (Check Stock, Excess & Slow, All): full-width table */
+        <section className="bg-surface border border-line rounded-lg flex flex-col min-w-0 w-full">
           {/* Context note when viewing All while negative stock exists */}
           {activeTab === 'all' && tabBuckets.checkStock.length > 0 && (
             <div className="px-5 py-2 border-b border-line bg-surface-muted font-body text-[12px] text-ink-muted flex items-center justify-between gap-3 rounded-t-lg">
@@ -1422,44 +1759,12 @@ export const RecommendationsPage: React.FC = () => {
             </div>
           )}
 
-          {/* Active supplier filter chip strip on To Order */}
-          {activeTab === 'to_order' && selectedSupplierFilter && (
-            <div className="px-5 py-2 border-b border-line bg-accent-soft/50 font-body text-[12px] text-ink flex items-center justify-between gap-3 rounded-t-lg">
-              <span className="truncate">
-                Filtered by supplier:{' '}
-                <strong className="font-label font-semibold">
-                  {selectedSupplierFilter === '__NO_SUPPLIER__'
-                    ? 'No supplier recorded'
-                    : selectedSupplierFilter}
-                </strong>
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedSupplierFilter(null)}
-                className="font-label text-label-sm text-accent hover:underline whitespace-nowrap cursor-pointer shrink-0"
-              >
-                Clear
-              </button>
-            </div>
-          )}
-
           {/* Table */}
           <div className="w-full overflow-x-auto">
             <table className="w-full border-collapse text-left min-w-[640px]">
               <thead>
                 <tr className="border-b border-line bg-surface-muted/70">
-                  <th className="w-10 px-4 py-2.5 text-center">
-                    {activeTab !== 'check_stock' && (
-                      <input
-                        type="checkbox"
-                        aria-label="Select all visible orderable items"
-                        checked={allSelectableChecked}
-                        onChange={toggleSelectAll}
-                        disabled={selectableFiltered.length === 0}
-                      />
-                    )}
-                  </th>
-                  <th className="px-3 py-2.5 font-label text-label-sm text-ink-muted font-medium">Product</th>
+                  <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted font-medium">Product</th>
                   <th className="px-3 py-2.5 font-label text-label-sm text-ink-muted font-medium text-right w-[112px]">
                     Stock
                   </th>
@@ -1477,29 +1782,26 @@ export const RecommendationsPage: React.FC = () => {
               <tbody className="divide-y divide-line">
                 {visibleRows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-5 py-14 text-center">
+                    <td colSpan={5} className="px-5 py-14 text-center">
                       <div className="flex flex-col items-center gap-1.5">
                         <span className="material-symbols-outlined text-[28px] text-ink-subtle" aria-hidden="true">
                           inventory_2
                         </span>
                         <div className="font-label text-label-md text-ink">
-                          {search || categoryFilter !== 'All Categories' || selectedSupplierFilter
+                          {search || categoryFilter !== 'All Categories'
                             ? 'No matching products'
                             : activeTab === 'check_stock'
                               ? 'No negative stock items found'
                               : activeTab === 'excess_slow'
                                 ? 'No excess or slow-moving products flagged'
-                                : activeTab === 'to_order'
-                                  ? 'No products need reordering right now'
-                                  : 'No products evaluated yet'}
+                                : 'No products evaluated yet'}
                         </div>
-                        {(search || categoryFilter !== 'All Categories' || selectedSupplierFilter) && (
+                        {(search || categoryFilter !== 'All Categories') && (
                           <button
                             type="button"
                             onClick={() => {
                               setSearch('');
                               setCategoryFilter('All Categories');
-                              setSelectedSupplierFilter(null);
                             }}
                             className="font-label text-label-sm text-accent hover:underline mt-1 cursor-pointer"
                           >
@@ -1511,7 +1813,6 @@ export const RecommendationsPage: React.FC = () => {
                   </tr>
                 ) : (
                   visibleRows.map((row) => {
-                    const isChecked = !row.isNegativeStock && selectedIds.has(row.productId);
                     const qty = getEffectiveQty(row);
                     const estValue = getRowEstValue(row);
                     const pres = priorityPresentation(row.priorityKey);
@@ -1542,29 +1843,9 @@ export const RecommendationsPage: React.FC = () => {
                       <tr
                         key={row.productId}
                         onClick={() => void openDrawer(row)}
-                        className={`hover:bg-surface-muted/80 transition-colors cursor-pointer ${
-                          isChecked ? 'bg-accent-soft/40' : ''
-                        }`}
+                        className="hover:bg-surface-muted/80 transition-colors cursor-pointer"
                       >
-                        <td
-                          className="px-4 py-3 text-center"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {row.isNegativeStock ? (
-                            <span className="text-ink-subtle font-mono text-[12px]" aria-hidden="true">
-                              —
-                            </span>
-                          ) : (
-                            <input
-                              type="checkbox"
-                              aria-label={`Select ${row.productName}`}
-                              checked={isChecked}
-                              onChange={() => toggleSelectRow(row)}
-                            />
-                          )}
-                        </td>
-
-                        <td className="px-3 py-3 min-w-[200px] max-w-[380px]">
+                        <td className="px-5 py-3 min-w-[220px] max-w-[420px]">
                           <div className="font-label text-label-md text-ink truncate" title={row.productName}>
                             {row.productName}
                           </div>
@@ -1665,137 +1946,6 @@ export const RecommendationsPage: React.FC = () => {
             </div>
           )}
         </section>
-
-        {/* Side panel on To Order tab only: Order value by supplier */}
-        {activeTab === 'to_order' && (
-          <aside className="lg:col-span-3 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
-            <header className="flex items-baseline justify-between gap-2 min-w-0">
-              <h2 className="font-display text-section-title text-ink">Order value by supplier</h2>
-              {selectedSupplierFilter && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedSupplierFilter(null)}
-                  className="font-label text-label-sm text-accent hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </header>
-
-            {supplierOrderBreakdown.length === 0 ? (
-              <p className="font-body text-body-sm text-ink-muted">
-                No supplier order values available yet.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {supplierOrderBreakdown.map((sup) => {
-                  const isActive = selectedSupplierFilter === sup.key;
-                  const widthPct =
-                    sup.value > 0 ? Math.max(4, Math.round((sup.value / maxSupplierValue) * 100)) : 0;
-                  return (
-                    <button
-                      key={sup.key}
-                      type="button"
-                      onClick={() =>
-                        setSelectedSupplierFilter((prev) => (prev === sup.key ? null : sup.key))
-                      }
-                      aria-pressed={isActive}
-                      title={`${sup.label} · ${sup.count.toLocaleString('en-IN')} ${sup.count === 1 ? 'item' : 'items'}${
-                        sup.unpricedCount > 0 ? ` (${sup.unpricedCount} missing rate)` : ''
-                      }`}
-                      className={`w-full text-left px-2.5 py-2 rounded-md border transition-colors cursor-pointer flex flex-col gap-1.5 ${
-                        isActive
-                          ? 'bg-accent-soft/60 border-accent/35'
-                          : 'bg-transparent border-transparent hover:bg-surface-muted'
-                      }`}
-                    >
-                      <div className="flex items-baseline justify-between gap-3 min-w-0">
-                        <span
-                          className={`font-label text-label-sm truncate ${
-                            isActive ? 'text-ink font-semibold' : sup.hasSupplier ? 'text-ink' : 'text-ink-muted'
-                          }`}
-                        >
-                          {sup.label}
-                        </span>
-                        <span className="font-mono text-[12px] text-ink tabular-nums whitespace-nowrap shrink-0">
-                          {sup.value > 0 ? formatCompactINR(sup.value, '—') : '—'}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-[2px] bg-rail overflow-hidden">
-                        <div
-                          className={`h-full rounded-[2px] ${
-                            !sup.hasSupplier
-                              ? 'bg-[#9CA3AF]'
-                              : isActive
-                                ? 'bg-accent'
-                                : 'bg-accent/75'
-                          }`}
-                          style={{ width: `${widthPct}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </aside>
-        )}
-      </div>
-
-      {/* Sticky bottom action bar — shown ONLY when rows are selected */}
-      {stickyStats.count > 0 && (
-        <div
-          role="region"
-          aria-label="Purchase order selection actions"
-          className="sticky bottom-0 z-20 -mx-1 px-5 py-3 rounded-lg border border-line bg-surface/95 backdrop-blur shadow-sm flex flex-wrap items-center justify-between gap-4"
-        >
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 tabular-nums">
-            <span className="font-label text-label-md text-ink">
-              {stickyStats.count.toLocaleString('en-IN')} selected
-            </span>
-            <span
-              className="font-mono text-[15px] font-semibold text-ink"
-              title={formatExactINR(stickyStats.totalValue)}
-            >
-              {formatWholeINR(stickyStats.totalValue)}
-            </span>
-            {stickyStats.unpricedCount > 0 && (
-              <span className="font-body text-body-sm text-ink-muted">
-                {stickyStats.unpricedCount.toLocaleString('en-IN')} missing rate
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => setSelectedIds(new Set())}
-              className="font-body text-body-sm text-ink-subtle hover:text-ink underline cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleCopyList()}
-              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-md whitespace-nowrap cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                content_copy
-              </span>
-              <span>Copy list</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadCsv}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-ink text-surface hover:opacity-90 font-label text-label-md whitespace-nowrap cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                download
-              </span>
-              <span>Download PO (CSV)</span>
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Product Detail Slide-Over Drawer: Sales, Purchase, Stock */}
@@ -1839,12 +1989,12 @@ export const RecommendationsPage: React.FC = () => {
                 <div className="font-body text-body-sm text-ink-muted">Loading latest details…</div>
               )}
 
-              {/* Why order this + How calculated (at top of drawer) */}
+              {/* Why order this + collapsed How calculated (at top of drawer) */}
               {(() => {
                 const rec = drawerReorderDetail?.recommendation || drawerRow.reorderItem;
                 const assumptions = drawerReorderDetail?.assumptions;
                 const pres = priorityPresentation(drawerRow.priorityKey);
-                const whyText = rec?.reason || drawerRow.reason;
+                const whyText = buildPlainWhySentence(drawerRow, rec);
 
                 return (
                   <section className="flex flex-col gap-3">
@@ -1859,52 +2009,62 @@ export const RecommendationsPage: React.FC = () => {
                       <p className="font-body text-body-sm text-ink leading-relaxed">{whyText}</p>
                     </div>
 
-                    <div className="rounded-md border border-line bg-surface-muted px-3.5 py-3 flex flex-col gap-2">
-                      <div className="font-label text-[12px] font-semibold text-ink">How calculated</div>
-                      {drawerRow.isNegativeStock ? (
-                        <p className="font-body text-[12.5px] text-ink-muted">
-                          No order quantity is calculated while stock is negative. Reconcile physical count first.
-                        </p>
-                      ) : rec ? (
-                        <div className="flex flex-col gap-2 font-mono text-[11.5px] text-ink-muted leading-snug">
-                          {assumptions?.safety_stock_formula && (
+                    <details className="rounded-md border border-line bg-surface-muted group">
+                      <summary className="px-3.5 py-2.5 font-label text-[12px] font-semibold text-ink cursor-pointer list-none flex items-center justify-between gap-2 select-none [&::-webkit-details-marker]:hidden">
+                        <span>How calculated</span>
+                        <span
+                          className="material-symbols-outlined text-[16px] text-ink-subtle transition-transform duration-150 group-open:rotate-180"
+                          aria-hidden="true"
+                        >
+                          expand_more
+                        </span>
+                      </summary>
+                      <div className="px-3.5 pb-3 pt-1 border-t border-line/70">
+                        {drawerRow.isNegativeStock ? (
+                          <p className="font-body text-[12.5px] text-ink-muted">
+                            No order quantity is calculated while stock is negative. Reconcile physical count first.
+                          </p>
+                        ) : rec ? (
+                          <div className="flex flex-col gap-2 font-mono text-[11.5px] text-ink-muted leading-snug pt-1">
+                            {assumptions?.safety_stock_formula && (
+                              <div>
+                                <span className="font-body text-ink-subtle block">Safety stock</span>
+                                <span className="text-ink">
+                                  {assumptions.safety_stock_formula}
+                                  {rec.safety_stock !== null ? ` = ${formatQuantity(rec.safety_stock, drawerRow.unit)}` : ''}
+                                </span>
+                              </div>
+                            )}
                             <div>
-                              <span className="font-body text-ink-subtle block">Safety stock</span>
+                              <span className="font-body text-ink-subtle block">Reorder point</span>
                               <span className="text-ink">
-                                {assumptions.safety_stock_formula}
-                                {rec.safety_stock !== null ? ` = ${formatQuantity(rec.safety_stock, drawerRow.unit)}` : ''}
+                                {assumptions?.reorder_point_formula || 'Lead-time demand + Safety stock'}
+                                {rec.lead_time_demand !== null &&
+                                rec.safety_stock !== null &&
+                                rec.reorder_point !== null
+                                  ? ` (${formatQuantity(rec.lead_time_demand, drawerRow.unit)} + ${formatQuantity(rec.safety_stock, drawerRow.unit)} = ${formatQuantity(rec.reorder_point, drawerRow.unit)})`
+                                  : rec.reorder_point !== null
+                                    ? ` = ${formatQuantity(rec.reorder_point, drawerRow.unit)}`
+                                    : ''}
                               </span>
                             </div>
-                          )}
-                          <div>
-                            <span className="font-body text-ink-subtle block">Reorder point</span>
-                            <span className="text-ink">
-                              {assumptions?.reorder_point_formula || 'Lead-time demand + Safety stock'}
-                              {rec.lead_time_demand !== null &&
-                              rec.safety_stock !== null &&
-                              rec.reorder_point !== null
-                                ? ` (${formatQuantity(rec.lead_time_demand, drawerRow.unit)} + ${formatQuantity(rec.safety_stock, drawerRow.unit)} = ${formatQuantity(rec.reorder_point, drawerRow.unit)})`
-                                : rec.reorder_point !== null
-                                  ? ` = ${formatQuantity(rec.reorder_point, drawerRow.unit)}`
-                                  : ''}
-                            </span>
+                            <div>
+                              <span className="font-body text-ink-subtle block">Order qty</span>
+                              <span className="text-ink">
+                                {assumptions?.order_quantity_formula || 'Target stock − Current stock'}
+                                {rec.target_stock !== null && rec.current_stock !== null
+                                  ? ` (${formatQuantity(rec.target_stock, drawerRow.unit)} − ${formatQuantity(rec.current_stock, drawerRow.unit)} → ${formatQuantity(rec.suggested_quantity, drawerRow.unit)})`
+                                  : ` = ${formatQuantity(rec.suggested_quantity, drawerRow.unit)}`}
+                              </span>
+                            </div>
                           </div>
-                          <div>
-                            <span className="font-body text-ink-subtle block">Order qty</span>
-                            <span className="text-ink">
-                              {assumptions?.order_quantity_formula || 'Target stock − Current stock'}
-                              {rec.target_stock !== null && rec.current_stock !== null
-                                ? ` (${formatQuantity(rec.target_stock, drawerRow.unit)} − ${formatQuantity(rec.current_stock, drawerRow.unit)} → ${formatQuantity(rec.suggested_quantity, drawerRow.unit)})`
-                                : ` = ${formatQuantity(rec.suggested_quantity, drawerRow.unit)}`}
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <p className="font-body text-[12.5px] text-ink-muted">
-                          Formula details are unavailable for this product.
-                        </p>
-                      )}
-                    </div>
+                        ) : (
+                          <p className="font-body text-[12.5px] text-ink-muted">
+                            Formula details are unavailable for this product.
+                          </p>
+                        )}
+                      </div>
+                    </details>
                   </section>
                 );
               })()}
