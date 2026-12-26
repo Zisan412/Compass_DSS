@@ -34,10 +34,30 @@ const SAMPLE_STOCK_CSV = [
   '2026-01-31,Sample Part C,DEMO-003,Example Category,Box,8,2800,2,1000,6,350,2100',
 ].join('\n');
 
-const SAMPLE_TEMPLATES: Array<{ label: string; filename: string; content: string }> = [
-  { label: 'Sales CSV', filename: 'sample_sales.csv', content: SAMPLE_SALES_CSV },
-  { label: 'Purchase CSV', filename: 'sample_purchase.csv', content: SAMPLE_PURCHASE_CSV },
-  { label: 'Stock CSV', filename: 'sample_stock.csv', content: SAMPLE_STOCK_CSV },
+const SAMPLE_TEMPLATES: Array<{
+  label: string;
+  filename: string;
+  content: string;
+  note: string;
+}> = [
+  {
+    label: 'Sales CSV',
+    filename: 'sample_sales.csv',
+    content: SAMPLE_SALES_CSV,
+    note: 'Put your whole period in one file. A new upload replaces the earlier one in analysis. 12+ months gives better forecasts.',
+  },
+  {
+    label: 'Purchase CSV',
+    filename: 'sample_purchase.csv',
+    content: SAMPLE_PURCHASE_CSV,
+    note: 'Put your whole period in one file. A new upload replaces the earlier one in analysis. 12+ months gives better forecasts.',
+  },
+  {
+    label: 'Stock CSV',
+    filename: 'sample_stock.csv',
+    content: SAMPLE_STOCK_CSV,
+    note: 'Upload only your latest closing stock, one file.',
+  },
 ];
 
 type WizardStep = 1 | 2 | 3 | 4;
@@ -1061,20 +1081,24 @@ export const UploadDataPage: React.FC = () => {
                   </ul>
                 </div>
 
-                <div className="flex flex-col gap-2 pt-3 border-t border-line">
-                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                <div className="flex flex-col gap-2.5 pt-3 border-t border-line">
+                  <div className="flex flex-col gap-2">
                     {SAMPLE_TEMPLATES.map((tpl) => (
-                      <button
-                        key={tpl.filename}
-                        type="button"
-                        onClick={() => handleDownloadSampleTemplate(tpl.filename, tpl.content)}
-                        className="inline-flex items-center gap-1 font-label text-label-sm text-accent hover:underline cursor-pointer whitespace-nowrap"
-                      >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                          download
+                      <div key={tpl.filename} className="flex flex-col sm:flex-row sm:items-start gap-x-2.5 gap-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadSampleTemplate(tpl.filename, tpl.content)}
+                          className="inline-flex items-center gap-1 font-label text-label-sm text-accent hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            download
+                          </span>
+                          <span>{tpl.label}</span>
+                        </button>
+                        <span className="font-body text-[12px] leading-[17px] text-ink-muted">
+                          {tpl.note}
                         </span>
-                        <span>{tpl.label}</span>
-                      </button>
+                      </div>
                     ))}
                   </div>
                   <p className="font-body text-[12px] leading-[17px] text-ink-muted">
@@ -1083,7 +1107,9 @@ export const UploadDataPage: React.FC = () => {
                     <span className="font-mono text-[11px] text-ink">quantity</span>,{' '}
                     <span className="font-mono text-[11px] text-ink">value</span>) · Stock (
                     <span className="font-mono text-[11px] text-ink">product_name</span>,{' '}
-                    <span className="font-mono text-[11px] text-ink">available_quantity</span>).
+                    <span className="font-mono text-[11px] text-ink">available_quantity</span>) · Optional:{' '}
+                    <span className="font-mono text-[11px] text-ink">product_code</span>,{' '}
+                    <span className="font-mono text-[11px] text-ink">category</span>.
                   </p>
                 </div>
               </aside>
