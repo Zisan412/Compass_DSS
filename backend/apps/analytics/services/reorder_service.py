@@ -300,7 +300,35 @@ def evaluate_product_reorder(
             'persist_in_reorder_table': True,
         }
 
-    # Case 4: Positive forecasted demand & valid snapshot balance -> calculate ROP & Order Quantity
+    # Case 4: Negative stock belongs in "Check stock" (reconcile before ordering), NEVER reorder
+    if is_negative:
+        return {
+            **base,
+            'forecast_daily_demand': round(predicted_demand / float(horizon_days), 4),
+            'daily_demand_std': daily_stats.get('daily_std') if daily_stats else None,
+            'lead_time_demand': None,
+            'review_period_demand': None,
+            'safety_stock': None,
+            'safety_stock_method': 'UNAVAILABLE',
+            'safety_stock_verified': False,
+            'reorder_point': None,
+            'target_stock': None,
+            'raw_order_quantity': 0.0,
+            'suggested_quantity': 0.0,
+            'rounding_rule': 'NONE',
+            'estimated_cost': None,
+            'needs_reorder': False,
+            'reconciliation_required': True,
+            'priority': 'INSUFFICIENT_DATA',
+            'status': 'CHECK_STOCK_NEGATIVE',
+            'reason': (
+                f'Negative stock ({_round2(curr_stock)} units) requires physical count check '
+                f'before placing a purchase order.'
+            ),
+            'persist_in_reorder_table': True,
+        }
+
+    # Case 5: Positive forecasted demand & non-negative snapshot balance -> calculate ROP & Order Quantity
     forecast_daily = predicted_demand / float(horizon_days)
     lead_time_demand = _round2(forecast_daily * lead_time_days)
     review_period_demand = _round2(forecast_daily * review_period_days)
@@ -325,7 +353,7 @@ def evaluate_product_reorder(
     reorder_point = _round2(lead_time_demand + safety_stock)
     target_stock = _round2(lead_time_demand + review_period_demand + safety_stock)
 
-    needs_reorder = (curr_stock <= reorder_point) or is_negative
+    needs_reorder = curr_stock <= reorder_point
     effective_on_hand = max(0.0, curr_stock)
 
     if needs_reorder:
@@ -339,7 +367,7 @@ def evaluate_product_reorder(
     if not needs_reorder or suggested_qty <= 0:
         priority = 'LOW'
         status_label = 'SUFFICIENT_STOCK'
-    elif is_negative or curr_stock == 0 or phase6_level == 'CRITICAL':
+    elif curr_stock == 0 or phase6_level == 'CRITICAL':
         priority = 'CRITICAL'
         status_label = 'REORDER_REQUIRED'
     elif phase6_level == 'HIGH' or curr_stock <= 0.5 * reorder_point:
@@ -363,12 +391,6 @@ def evaluate_product_reorder(
         reason = (
             f'Sufficient stock: {_round2(curr_stock)} units exceeds Reorder Point {reorder_point} '
             f'(LT demand {lead_time_demand} + {ss_note}). Replenishment not required.'
-        )
-    elif is_negative:
-        reason = (
-            f'Critical replenishment + ledger reconciliation: snapshot balance is {_round2(curr_stock)} units '
-            f'against {round(forecast_daily, 2)}/day forecast ({horizon_label}). '
-            f'Target stock {target_stock} treats physical shelf stock as 0 rather than inflating order with unrecorded opening deficit.'
         )
     else:
         sup_bit = f'Suggested supplier: {suggested_supplier}' if suggested_supplier else 'Supplier not available in purchase history'

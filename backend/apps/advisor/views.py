@@ -24,6 +24,7 @@ from apps.advisor.services.ollama_client import (
     check_ollama_status,
 )
 from apps.advisor.services.prompt_builder import build_advisor_messages
+from apps.advisor.services.structured_answers import sanitize_advisor_reply
 from apps.analytics.models import AnalysisRun
 from apps.analytics.views import _get_user_business
 
@@ -190,7 +191,13 @@ class SendMessageView(APIView):
             recent_history=recent_history,
             analysis_id=analysis_id,
         )
-        ollama_messages = build_advisor_messages(business_context, recent_history, question)
+        suggested_report = business_context.pop('_suggested_report', None)
+        ollama_messages = build_advisor_messages(
+            business_context,
+            recent_history,
+            question,
+            explanation_only_facts=suggested_report['facts'] if suggested_report else None,
+        )
 
         try:
             llm_result = chat_with_ollama(ollama_messages)
@@ -203,6 +210,24 @@ class SendMessageView(APIView):
                 status=exc.status_code,
             )
 
+        clean_model_text = sanitize_advisor_reply(llm_result['content'])
+        if suggested_report is not None:
+            # Strip any accidental tables/headings from Qwen so Python's verified table stays authoritative
+            plain_lines = [
+                ln.strip()
+                for ln in clean_model_text.splitlines()
+                if ln.strip() and '|' not in ln and not ln.strip().startswith('#')
+            ]
+            explanation = ' '.join(plain_lines).strip()
+            combined = (
+                f"{suggested_report['markdown']}\n\n{explanation}"
+                if explanation
+                else suggested_report['markdown']
+            )
+            final_reply = sanitize_advisor_reply(combined)
+        else:
+            final_reply = clean_model_text
+
         with transaction.atomic():
             user_msg = ChatMessage.objects.create(
                 conversation=conv,
@@ -212,7 +237,7 @@ class SendMessageView(APIView):
             assistant_msg = ChatMessage.objects.create(
                 conversation=conv,
                 sender=ChatMessage.Sender.ASSISTANT,
-                message_text=llm_result['content'],
+                message_text=final_reply,
             )
             # Auto-title untitled/default thread on first message
             if not conv.title or conv.title == 'New Advisor Session':

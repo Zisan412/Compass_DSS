@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from apps.accounts.models import Business
+from apps.advisor.services.structured_answers import build_suggested_question_report
 from apps.analytics.models import AnalysisRun
 from apps.analytics.services.analysis_service import load_analysis_report
 from apps.analytics.services.reorder_service import load_reorder_report
@@ -321,7 +322,7 @@ def build_business_context(
             'sales_growth_pct': summary.get('sales_growth_pct'),
             'total_purchase_value': summary.get('total_purchase_value'),
             'total_purchase_quantity': summary.get('total_purchase_quantity'),
-            'total_unique_products': summary.get('total_unique_products'),
+            'total_unique_products': summary.get('unique_products') or summary.get('total_unique_products'),
             'active_products': summary.get('active_products'),
             'inactive_products': summary.get('inactive_products'),
             'total_stock_units': summary.get('total_stock_units'),
@@ -540,7 +541,10 @@ def build_business_context(
 
     if 'risk' in intents and p6:
         crit_cover = [r for r in p6.get('stockout_risks', []) if r['risk_level'] == 'CRITICAL' and not r['is_negative_stock']][:6]
-        neg_sample = [r for r in p6.get('stockout_risks', []) if r['is_negative_stock']][:6]
+        neg_sample = sorted(
+            [r for r in p6.get('stockout_risks', []) if r['is_negative_stock']],
+            key=lambda r: float(r.get('current_stock') or 0.0),
+        )[:10]
         high_sample = [r for r in p6.get('stockout_risks', []) if r['risk_level'] == 'HIGH'][:6]
         context['risk_context'] = {
             'critical_cover_or_zero_sample': [
@@ -557,6 +561,7 @@ def build_business_context(
                 {
                     'product_name': _clean_str(r['product_name'], 90),
                     'current_stock': r['current_stock'],
+                    'stock_value': r.get('stock_value'),
                     'predicted_demand': r['predicted_demand'],
                 }
                 for r in neg_sample
@@ -630,5 +635,9 @@ def build_business_context(
                 for s in p7.get('supplier_orders', [])[:8]
             ],
         }
+
+    suggested_report = build_suggested_question_report(question, p5, p6, p7)
+    if suggested_report is not None:
+        context['_suggested_report'] = suggested_report
 
     return context

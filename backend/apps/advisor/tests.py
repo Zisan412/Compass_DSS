@@ -18,6 +18,11 @@ from apps.accounts.models import Business, User
 from apps.advisor.models import ChatConversation, ChatMessage
 from apps.advisor.services.context_service import build_business_context, resolve_target_products
 from apps.advisor.services.ollama_client import check_ollama_status, sanitize_model_output
+from apps.advisor.services.structured_answers import (
+    format_compact_inr,
+    format_exact_inr,
+    sanitize_advisor_reply,
+)
 from apps.ingestion.models import UploadBatch
 from apps.inventory.models import Product, PurchaseRecord, SalesRecord, StockRecord
 
@@ -331,3 +336,94 @@ class AdvisorTests(APITestCase):
             status.HTTP_204_NO_CONTENT,
         )
         self.assertEqual(ChatConversation.objects.filter(conversation_id=conv_id).count(), 0)
+
+    def test_4_indian_formatting_sanitization_and_four_suggested_questions(self):
+        from apps.advisor.services.structured_answers import format_context_for_prompt
+
+        self.assertEqual(format_compact_inr(25000), '₹25,000')
+        self.assertEqual(format_compact_inr(131629.51), '₹1.32 L')
+        self.assertEqual(format_compact_inr(16271653.44), '₹1.63 Cr')
+        self.assertEqual(format_compact_inr(-90675), '-₹90,675')
+        self.assertEqual(format_exact_inr(1024.6), '₹1,024.60')
+
+        # Sanitization strips asterisks, internal snake_case keys, and word counts
+        dirty = (
+            '*Critical Note:* Review **CEAT** (is_draft_only: true) per `snapshot_date` and sales_date_range.\n'
+            '* Bullet one\n'
+            '(142 words)\nWord count: 142'
+        )
+        cleaned = sanitize_advisor_reply(dirty)
+        self.assertNotIn('*', cleaned)
+        self.assertNotIn('is_draft_only', cleaned)
+        self.assertNotIn('snapshot_date', cleaned)
+        self.assertNotIn('sales_date_range', cleaned)
+        self.assertNotIn('142 words', cleaned)
+        self.assertNotIn('Word count', cleaned)
+        self.assertIn('- Bullet one', cleaned)
+
+        # Add a negative-stock SKU and slow/dead item so all 4 suggested questions have real evidence
+        p_neg = Product.objects.create(
+            business=self.biz_a, product_code='NEG-1', product_name='16X4 ARYA SAI', category='Tubes', unit='pcs'
+        )
+        p_dead = Product.objects.create(
+            business=self.biz_a, product_code='DEAD-1', product_name='OLD DEAD TUBE', category='Tubes', unit='pcs'
+        )
+        snap = date(2025, 10, 31)
+        StockRecord.objects.create(
+            business=self.biz_a, product=p_neg, batch=self.stock_batch,
+            stock_date=snap, available_quantity=Decimal('-279.00'), stock_value=Decimal('-90675.00'),
+        )
+        StockRecord.objects.create(
+            business=self.biz_a, product=p_dead, batch=self.stock_batch,
+            stock_date=snap, available_quantity=Decimal('20.00'), stock_value=Decimal('150000.00'),
+        )
+
+        self._auth_a()
+        p5 = self.client.post(reverse('analytics-run'), {}, format='json')
+        self.assertEqual(p5.status_code, 201)
+        aid = p5.json()['analysis_id']
+        self.assertEqual(self.client.post(reverse('risks-run'), {'analysis_id': aid}, format='json').status_code, 201)
+        self.assertEqual(self.client.post(reverse('reorder-run'), {'analysis_id': aid}, format='json').status_code, 201)
+
+        # Verify prompt context hides raw schema keys & formats rupees in L/Cr
+        ctx = build_business_context(self.biz_a, 'Overview please', [], analysis_id=aid)
+        prompt_ctx = format_context_for_prompt(ctx)
+        prompt_txt = json.dumps(prompt_ctx, ensure_ascii=False)
+        self.assertIn('₹', prompt_txt)
+        self.assertNotIn('is_draft_only', prompt_txt)
+        self.assertNotIn('dead_stock_lookback_days', prompt_txt)
+
+        conv_id = self.client.post(reverse('advisor-conversations'), {}, format='json').json()['conversation']['conversation_id']
+
+        def mock_expl_post(url, json=None, timeout=None):
+            return FakeResponse(200, {
+                'model': 'qwen3:4b',
+                'total_duration': 500000000,
+                'eval_count': 20,
+                'message': {
+                    'role': 'assistant',
+                    'content': 'These results reflect your latest stock snapshot. Review the priority rows first. (15 words)',
+                },
+            })
+
+        questions_and_checks = [
+            ('What should I order today?', ['Draft Reorder Plan', 'CEAT MILAZE X5', '₹55,200', 'Check stock']),
+            ('Which items need a recount?', ['Items Needing Stock Verification', '16X4 ARYA SAI', '-279', '-₹90,675']),
+            ('What is not selling?', ['Slow-Moving, Dead & Unsold Stock', '₹1.50 L', 'OLD DEAD TUBE']),
+            ('Which products earn the most?', ['Top Products by Revenue', 'CEAT MILAZE X5', '₹3.60 L']),
+        ]
+        with patch('apps.advisor.services.ollama_client.requests.post', side_effect=mock_expl_post):
+            for question, expected_tokens in questions_and_checks:
+                r = self.client.post(
+                    reverse('advisor-send-message', kwargs={'conversation_id': conv_id}),
+                    {'message': question, 'analysis_id': aid},
+                    format='json',
+                )
+                self.assertEqual(r.status_code, status.HTTP_201_CREATED, question)
+                txt = r.json()['assistant_message']['message_text']
+                self.assertNotIn('*', txt, question)
+                self.assertNotIn('is_draft_only', txt, question)
+                self.assertNotIn('snapshot_date', txt, question)
+                self.assertNotIn('15 words', txt, question)
+                for tok in expected_tokens:
+                    self.assertIn(tok, txt, f'{question} missing {tok!r} in:\n{txt}')

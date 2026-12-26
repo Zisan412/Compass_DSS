@@ -1013,14 +1013,17 @@ class ReorderRecommendationTests(APITestCase):
         self.assertEqual(r_neg_zero['priority'], 'INSUFFICIENT_DATA')
         self.assertTrue(r_neg_zero['reconciliation_required'])
 
-        # Negative stock WITH positive demand -> treats physical shelf on-hand as 0 (does NOT add 500 deficit!)
+        # Negative stock WITH positive demand -> belongs in Check stock (reconcile first), NOT reorder
         r_neg_pos = evaluate_product_reorder(
             {'product_id': 5, 'product_name': 'NEG-DEM', 'unit': 'pcs', 'current_stock': -500.0},
             fc_jan, {'risk_level': 'CRITICAL'}, stats, sup, cfg95, True,
         )
-        self.assertTrue(r_neg_pos['needs_reorder'])
-        self.assertEqual(r_neg_pos['priority'], 'CRITICAL')
-        self.assertEqual(r_neg_pos['suggested_quantity'], 40.0)  # Target 39.87 - 0, NOT 39.87 + 500!
+        self.assertFalse(r_neg_pos['needs_reorder'])
+        self.assertTrue(r_neg_pos['reconciliation_required'])
+        self.assertEqual(r_neg_pos['status'], 'CHECK_STOCK_NEGATIVE')
+        self.assertEqual(r_neg_pos['priority'], 'INSUFFICIENT_DATA')
+        self.assertEqual(r_neg_pos['suggested_quantity'], 0.0)
+        self.assertIsNone(r_neg_pos['estimated_cost'])
 
         # Missing snapshot stock -> UNAVAILABLE, persist_in_reorder_table=False
         r_mis = evaluate_product_reorder(
@@ -1078,10 +1081,11 @@ class ReorderRecommendationTests(APITestCase):
         summary = data['summary']
         self.assertEqual(summary['total_products_evaluated'], 6)
         self.assertEqual(sum(summary['priority_partition'].values()), 6)
-        self.assertEqual(summary['products_requiring_reorder'], 3)  # p_crit, p_neg, p_low_stock
+        self.assertEqual(summary['products_requiring_reorder'], 2)  # p_crit, p_low_stock (p_neg goes to Check stock)
         self.assertEqual(summary['sufficient_stock_products'], 1)  # p_sufficient (90 units >> ROP)
-        self.assertEqual(summary['insufficient_information_products'], 2)  # p_insuff + p_missing_stock
-        self.assertEqual(summary['priced_reorder_items_count'], 2)  # p_crit + p_neg
+        self.assertEqual(summary['insufficient_information_products'], 3)  # p_neg + p_insuff + p_missing_stock
+        self.assertEqual(summary['reconciliation_required_count'], 1)  # p_neg
+        self.assertEqual(summary['priced_reorder_items_count'], 1)  # p_crit only
         self.assertEqual(summary['unpriced_reorder_items_count'], 1)  # p_low_stock has no purchase record
 
         # Missing stock SKU must NOT be inserted with fake 0 into reorder_recommendations
@@ -1105,7 +1109,7 @@ class ReorderRecommendationTests(APITestCase):
         self.assertIn('Kesar Tyre Traders', sup_names)
         self.assertIn('Supplier not available', sup_names)
         kesar = next(s for s in sups if s['supplier_name'] == 'Kesar Tyre Traders')
-        self.assertEqual(kesar['item_count'], 2)
+        self.assertEqual(kesar['item_count'], 1)  # p_crit only; p_neg excluded from reorder PO drafts
         self.assertTrue(kesar['is_draft_only'])
 
         det = self.client.get(reverse('reorder-product-detail', kwargs={'product_id': self.p_crit.product_id}))

@@ -249,30 +249,39 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </div>
               </div>
               <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
-                {notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className={`p-2.5 rounded-md border ${
-                      n.read ? 'bg-surface border-line' : 'bg-surface-muted border-line-strong'
-                    } flex flex-col gap-0.5`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`font-label text-label-sm ${
-                          n.severity === 'danger'
-                            ? 'text-danger'
-                            : n.severity === 'warn'
-                              ? 'text-warn'
-                              : 'text-accent'
-                        }`}
-                      >
-                        {n.title}
-                      </span>
-                      <span className="font-mono text-[11px] text-ink-muted">{n.time}</span>
-                    </div>
-                    <p className="font-body text-label-sm text-ink-muted">{n.detail}</p>
+                {notifications.length === 0 ? (
+                  <div className="p-4 rounded-md border border-dashed border-line bg-surface-muted text-center flex flex-col gap-1">
+                    <span className="font-label text-label-sm text-ink">No alerts right now</span>
+                    <span className="font-body text-label-sm text-ink-muted">
+                      Alerts appear here after you upload data and run analysis.
+                    </span>
                   </div>
-                ))}
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`p-2.5 rounded-md border ${
+                        n.read ? 'bg-surface border-line' : 'bg-surface-muted border-line-strong'
+                      } flex flex-col gap-0.5`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`font-label text-label-sm ${
+                            n.severity === 'danger'
+                              ? 'text-danger'
+                              : n.severity === 'warn'
+                                ? 'text-warn'
+                                : 'text-accent'
+                          }`}
+                        >
+                          {n.title}
+                        </span>
+                        <span className="font-mono text-[11px] text-ink-muted">{n.time}</span>
+                      </div>
+                      <p className="font-body text-label-sm text-ink-muted">{n.detail}</p>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

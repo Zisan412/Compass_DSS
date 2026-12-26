@@ -13,18 +13,23 @@ import {
   setStoredTokens,
   setUnauthorizedListener,
 } from '../api/client';
+import {
+  getLatestAnalyticsApi,
+  getLatestRiskSummaryApi,
+  getReorderSummaryApi,
+} from '../api/analytics';
 import { type UploadBatchItem, listBatchesApi } from '../api/ingestion';
 import { ImportLoadingOverlay } from '../components/ImportLoadingOverlay';
 import {
   INITIAL_ACTIVITIES,
   INITIAL_ADVISOR_MESSAGES,
   INITIAL_COMPANY,
-  INITIAL_NOTIFICATIONS,
   INITIAL_PREFERENCES,
   INITIAL_SKUS,
   INITIAL_USER,
   formatINR,
 } from '../data/compassDemoData';
+import { formatCompactINR } from '../utils/formatters';
 import type {
   ActivityEvent,
   AdvisorMessage,
@@ -80,6 +85,23 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function sanitizeStoredNotifications(rawList: unknown): NotificationItem[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.filter((item): item is NotificationItem => {
+    if (!item || typeof item !== 'object') return false;
+    const n = item as Partial<NotificationItem>;
+    const id = String(n.id || '');
+    const title = String(n.title || '');
+    const detail = String(n.detail || '');
+    // Strip any legacy hardcoded demo notifications cached in localStorage
+    if (id.startsWith('notif-')) return false;
+    if (/BLDC Ceiling Fan|Copper Wire 1\.5mm|Desktop UPS 600VA|October Tally CSV/i.test(`${title} ${detail}`)) {
+      return false;
+    }
+    return Boolean(id && title);
+  });
+}
+
 function loadInitialState(): StoredState {
   const hasTokens = typeof window !== 'undefined' && Boolean(getStoredTokens());
   try {
@@ -92,7 +114,7 @@ function loadInitialState(): StoredState {
         lastUploadLabel: parsed.lastUploadLabel || 'Oct 2026 · 10m ago',
         skus: Array.isArray(parsed.skus) ? parsed.skus : INITIAL_SKUS,
         activities: Array.isArray(parsed.activities) ? parsed.activities : INITIAL_ACTIVITIES,
-        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : INITIAL_NOTIFICATIONS,
+        notifications: sanitizeStoredNotifications(parsed.notifications),
         user: parsed.user || INITIAL_USER,
         company: parsed.company || INITIAL_COMPANY,
         preferences: parsed.preferences || INITIAL_PREFERENCES,
@@ -107,7 +129,7 @@ function loadInitialState(): StoredState {
     lastUploadLabel: 'Oct 2026 · 10m ago',
     skus: INITIAL_SKUS,
     activities: INITIAL_ACTIVITIES,
-    notifications: INITIAL_NOTIFICATIONS,
+    notifications: [],
     user: INITIAL_USER,
     company: INITIAL_COMPANY,
     preferences: INITIAL_PREFERENCES,
@@ -484,7 +506,7 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
       isDemoCleared: false,
       skus: INITIAL_SKUS,
       activities: INITIAL_ACTIVITIES,
-      notifications: INITIAL_NOTIFICATIONS,
+      notifications: [],
       lastUploadLabel: 'Oct 2026 · 10m ago',
     }));
     showToast('Sample Oct 2026 inventory loaded.');
@@ -657,10 +679,74 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : data.batches.length > 0
           ? `${data.batches[0].file_name.slice(0, 14)} · PENDING`
           : 'No uploads yet';
-      setState((prev) => ({
-        ...prev,
-        lastUploadLabel: nextLabel,
-      }));
+
+      // Build real notifications from backend analysis & batch state (no demo data)
+      const realAlerts: NotificationItem[] = [];
+      try {
+        const latest = await getLatestAnalyticsApi();
+        if (latest.has_analysis && latest.analysis_id) {
+          const aid = latest.analysis_id;
+          const [riskRes, reorderRes] = await Promise.allSettled([
+            getLatestRiskSummaryApi(aid),
+            getReorderSummaryApi(aid),
+          ]);
+          const riskSum = riskRes.status === 'fulfilled' && riskRes.value.has_risk_analysis ? riskRes.value.summary : null;
+          const reoSum = reorderRes.status === 'fulfilled' && reorderRes.value.has_reorder_analysis ? reorderRes.value.summary : null;
+
+          if (reoSum && reoSum.products_requiring_reorder > 0) {
+            const crit = reoSum.critical_reorder_products || 0;
+            const high = reoSum.high_priority_reorder_products || 0;
+            const costStr = formatCompactINR(reoSum.estimated_total_purchase_cost, '₹0');
+            realAlerts.push({
+              id: `real-reorder-${aid}`,
+              title: `${reoSum.products_requiring_reorder.toLocaleString('en-IN')} items to reorder`,
+              detail: `${crit.toLocaleString('en-IN')} critical and ${high.toLocaleString('en-IN')} high priority · est. ${costStr}.`,
+              time: `Run #${aid}`,
+              severity: crit > 0 ? 'danger' : 'warn',
+              read: false,
+            });
+          }
+
+          const negCount = riskSum?.negative_stock_products ?? latest.summary?.negative_stock_count ?? 0;
+          if (negCount > 0) {
+            const snap = riskSum?.snapshot_date || latest.summary?.stock_snapshot_date || '';
+            realAlerts.push({
+              id: `real-check-stock-${aid}`,
+              title: `${negCount.toLocaleString('en-IN')} items need stock check`,
+              detail: snap
+                ? `Negative stock balance recorded on ${snap} — check count before ordering.`
+                : 'Negative stock balance recorded — check count before ordering.',
+              time: `Run #${aid}`,
+              severity: 'warn',
+              read: false,
+            });
+          }
+        }
+      } catch {
+        // Non-fatal if analytics summary is unavailable
+      }
+
+      if (latestProcessed) {
+        realAlerts.push({
+          id: `real-batch-${latestProcessed.batch_id}`,
+          title: `${latestProcessed.dataset_type} ledger synced`,
+          detail: `${latestProcessed.file_name} (${latestProcessed.row_count.toLocaleString('en-IN')} rows).`,
+          time: latestProcessed.uploaded_at
+            ? new Date(latestProcessed.uploaded_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+            : 'Synced',
+          severity: 'accent',
+          read: false,
+        });
+      }
+
+      setState((prev) => {
+        const readIds = new Set(prev.notifications.filter((n) => n.read).map((n) => n.id));
+        return {
+          ...prev,
+          lastUploadLabel: nextLabel,
+          notifications: realAlerts.map((n) => ({ ...n, read: readIds.has(n.id) })),
+        };
+      });
     } catch {
       // Non-fatal if batches cannot be fetched immediately
     }
@@ -850,6 +936,7 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...prev,
       isAuthenticated: false,
       lastUploadLabel: 'Signed out',
+      notifications: [],
       user: INITIAL_USER,
       company: INITIAL_COMPANY,
     }));
