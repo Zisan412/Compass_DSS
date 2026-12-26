@@ -252,6 +252,12 @@
   animation: compassDrawStroke 800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.animate-draw-line-slow {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: compassDrawStroke 1400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .animate-area-fade {
   animation: compassFadeIn 750ms ease-out 260ms both;
 }
@@ -261,10 +267,21 @@
   animation: compassBarGrowX 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-bar-x-slow {
+  transform-origin: left center;
+  animation: compassBarGrowX 1400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .animate-bar-y {
   transform-origin: center bottom;
   transform-box: fill-box;
   animation: compassBarRiseY 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-bar-y-slow {
+  transform-origin: center bottom;
+  transform-box: fill-box;
+  animation: compassBarRiseY 1400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes compassCriticalPulse {

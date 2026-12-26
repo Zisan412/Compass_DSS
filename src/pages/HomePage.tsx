@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type LatestAnalyticsResponse,
   type ReorderLatestResponse,
@@ -64,6 +64,100 @@ function getStatusPresentation(
   }
 }
 
+type RevealMode = 'waiting' | 'animating' | 'done';
+
+const HOME_CHART_SEEN_KEY = 'compass_home_chart_seen_v1';
+const seenChartsFallback = new Set<string>();
+
+function hasChartPlayedThisSession(key: string): boolean {
+  if (seenChartsFallback.has(key)) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(HOME_CHART_SEEN_KEY);
+    if (!raw) return false;
+    const list = JSON.parse(raw);
+    return Array.isArray(list) && list.includes(key);
+  } catch {
+    return false;
+  }
+}
+
+function markChartPlayedThisSession(key: string): void {
+  seenChartsFallback.add(key);
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.sessionStorage.getItem(HOME_CHART_SEEN_KEY);
+    const list: string[] = raw ? JSON.parse(raw) : [];
+    const next = Array.isArray(list) ? list : [];
+    if (!next.includes(key)) {
+      next.push(key);
+      window.sessionStorage.setItem(HOME_CHART_SEEN_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function prefersReducedMotionNow(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function useChartReveal(key: string, isReady: boolean) {
+  const ref = useRef<HTMLElement | null>(null);
+  const doneTimerRef = useRef<number | null>(null);
+  const [mode, setMode] = useState<RevealMode>(() => {
+    if (prefersReducedMotionNow() || hasChartPlayedThisSession(key)) return 'done';
+    return 'waiting';
+  });
+
+  useEffect(() => {
+    return () => {
+      if (doneTimerRef.current !== null) {
+        window.clearTimeout(doneTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isReady || mode !== 'waiting') return;
+    if (prefersReducedMotionNow() || hasChartPlayedThisSession(key)) {
+      setMode('done');
+      return;
+    }
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      markChartPlayedThisSession(key);
+      setMode('animating');
+      doneTimerRef.current = window.setTimeout(() => setMode('done'), 1800);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.3);
+        if (!hit) return;
+        observer.disconnect();
+        markChartPlayedThisSession(key);
+        setMode('animating');
+        if (doneTimerRef.current !== null) {
+          window.clearTimeout(doneTimerRef.current);
+        }
+        doneTimerRef.current = window.setTimeout(() => {
+          setMode('done');
+          doneTimerRef.current = null;
+        }, 1800);
+      },
+      { threshold: 0.3 },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [key, isReady, mode]);
+
+  return { ref, mode };
+}
+
 export const HomePage: React.FC = () => {
   const {
     isAuthenticated,
@@ -90,6 +184,12 @@ export const HomePage: React.FC = () => {
   const [hoveredMovementKey, setHoveredMovementKey] = useState<string | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [chartPeriod, setChartPeriod] = useState<'6m' | '12m' | 'all'>('6m');
+
+  const chartsReady = Boolean(analytics?.has_analysis && !loading);
+  const salesReveal = useChartReveal('home-sales-chart', chartsReady);
+  const topProductsReveal = useChartReveal('home-top-products', chartsReady);
+  const runwayReveal = useChartReveal('home-runway-bars', chartsReady);
+  const donutReveal = useChartReveal('home-movement-donut', chartsReady);
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
@@ -833,6 +933,7 @@ export const HomePage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Wider Left Chart: Monthly Sales vs Purchases Grouped Bars */}
         <section
+          ref={salesReveal.ref}
           role="link"
           tabIndex={0}
           onClick={() => navigate('insights', 'section=sales-vs-purchases')}
@@ -1006,8 +1107,14 @@ export const HomePage: React.FC = () => {
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       pathLength={1}
-                      className="animate-draw-line-fast"
-                      style={{ animationDelay: '60ms' }}
+                      className={salesReveal.mode === 'animating' ? 'animate-draw-line-slow' : ''}
+                      style={
+                        salesReveal.mode === 'waiting'
+                          ? { strokeDasharray: 1, strokeDashoffset: 1 }
+                          : salesReveal.mode === 'animating'
+                            ? { animationDelay: '90ms' }
+                            : undefined
+                      }
                     />
                     <path
                       d={salesLinePath}
@@ -1017,7 +1124,12 @@ export const HomePage: React.FC = () => {
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       pathLength={1}
-                      className="animate-draw-line-fast"
+                      className={salesReveal.mode === 'animating' ? 'animate-draw-line-slow' : ''}
+                      style={
+                        salesReveal.mode === 'waiting'
+                          ? { strokeDasharray: 1, strokeDashoffset: 1 }
+                          : undefined
+                      }
                     />
                   </>
                 )}
@@ -1074,9 +1186,19 @@ export const HomePage: React.FC = () => {
                           height={g.salesH}
                           rx="2"
                           fill="#0F766E"
-                          className="animate-bar-y transition-opacity duration-150"
+                          className={`${
+                            salesReveal.mode === 'animating' ? 'animate-bar-y-slow ' : ''
+                          }transition-opacity duration-150`}
                           style={{
-                            animationDelay: `${idx * barStaggerMs}ms`,
+                            ...(salesReveal.mode === 'waiting'
+                              ? {
+                                  transform: 'scaleY(0)',
+                                  transformOrigin: 'center bottom',
+                                  transformBox: 'fill-box' as const,
+                                }
+                              : salesReveal.mode === 'animating'
+                                ? { animationDelay: `${idx * barStaggerMs}ms` }
+                                : {}),
                             opacity: hoveredTrendIdx === null || isHovered ? 1 : 0.72,
                           }}
                         />
@@ -1089,9 +1211,19 @@ export const HomePage: React.FC = () => {
                           height={g.purchH}
                           rx="2"
                           fill="#71717A"
-                          className="animate-bar-y transition-opacity duration-150"
+                          className={`${
+                            salesReveal.mode === 'animating' ? 'animate-bar-y-slow ' : ''
+                          }transition-opacity duration-150`}
                           style={{
-                            animationDelay: `${idx * barStaggerMs + 25}ms`,
+                            ...(salesReveal.mode === 'waiting'
+                              ? {
+                                  transform: 'scaleY(0)',
+                                  transformOrigin: 'center bottom',
+                                  transformBox: 'fill-box' as const,
+                                }
+                              : salesReveal.mode === 'animating'
+                                ? { animationDelay: `${idx * barStaggerMs + 35}ms` }
+                                : {}),
                             opacity: hoveredTrendIdx === null || isHovered ? 1 : 0.72,
                           }}
                         />
@@ -1187,7 +1319,10 @@ export const HomePage: React.FC = () => {
         </section>
 
         {/* Right Chart: Top 5 Selling Products (Horizontal Bars) */}
-        <section className="animate-stagger-2 lg:col-span-4 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
+        <section
+          ref={topProductsReveal.ref}
+          className="animate-stagger-2 lg:col-span-4 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0"
+        >
           <header className="flex items-start justify-between gap-2">
             <div className="flex flex-col gap-0.5 min-w-0">
               <h2 className="font-display text-section-title text-ink whitespace-nowrap">
@@ -1277,8 +1412,17 @@ export const HomePage: React.FC = () => {
                     </div>
                     <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                       <div
-                        className="animate-bar-x h-full rounded-[2px] bg-[#0F766E]"
-                        style={{ width: `${widthPct}%`, animationDelay: `${index * 45}ms` }}
+                        className={`${
+                          topProductsReveal.mode === 'animating' ? 'animate-bar-x-slow ' : ''
+                        }h-full rounded-[2px] bg-[#0F766E]`}
+                        style={{
+                          width: `${widthPct}%`,
+                          ...(topProductsReveal.mode === 'waiting'
+                            ? { transform: 'scaleX(0)', transformOrigin: 'left center' }
+                            : topProductsReveal.mode === 'animating'
+                              ? { animationDelay: `${index * 60}ms` }
+                              : {}),
+                        }}
                       />
                     </div>
                   </div>
@@ -1290,7 +1434,10 @@ export const HomePage: React.FC = () => {
       </div>
 
       {/* 4. Urgent Top 5 — Stock Runway Table (Full Width, current_stock >= 0 only, sorted by days of cover) */}
-      <section className="animate-stagger-3 w-full bg-surface border border-line rounded-lg overflow-hidden flex flex-col">
+      <section
+        ref={runwayReveal.ref}
+        className="animate-stagger-3 w-full bg-surface border border-line rounded-lg overflow-hidden flex flex-col"
+      >
         <header className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
           <div className="flex flex-col gap-0.5 min-w-0">
             <h2 className="font-display text-section-title text-ink whitespace-nowrap">
@@ -1445,8 +1592,17 @@ export const HomePage: React.FC = () => {
                           >
                             {days !== null && barPct > 0 && (
                               <div
-                                className={`animate-bar-x h-full rounded-[2px] ${barColor}`}
-                                style={{ width: `${barPct}%`, animationDelay: `${idx * 45}ms` }}
+                                className={`${
+                                  runwayReveal.mode === 'animating' ? 'animate-bar-x-slow ' : ''
+                                }h-full rounded-[2px] ${barColor}`}
+                                style={{
+                                  width: `${barPct}%`,
+                                  ...(runwayReveal.mode === 'waiting'
+                                    ? { transform: 'scaleX(0)', transformOrigin: 'left center' }
+                                    : runwayReveal.mode === 'animating'
+                                      ? { animationDelay: `${idx * 60}ms` }
+                                      : {}),
+                                }}
                               />
                             )}
                             {leadMarkerPct !== null && (
@@ -1576,7 +1732,10 @@ export const HomePage: React.FC = () => {
         </section>
 
         {/* Product Movement Donut */}
-        <section className="animate-stagger-4 h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+        <section
+          ref={donutReveal.ref}
+          className="animate-stagger-4 h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0"
+        >
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="font-display text-section-title text-ink whitespace-nowrap">Product Movement</h2>
             <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">Sales velocity</span>
@@ -1611,7 +1770,12 @@ export const HomePage: React.FC = () => {
                         stroke="#FFFFFF"
                         strokeWidth="22"
                         pathLength={1}
-                        className="animate-draw-line-fast"
+                        className={donutReveal.mode === 'animating' ? 'animate-draw-line-slow' : ''}
+                        style={
+                          donutReveal.mode === 'waiting'
+                            ? { strokeDasharray: 1, strokeDashoffset: 1 }
+                            : undefined
+                        }
                       />
                     </mask>
                   </defs>

@@ -35,28 +35,32 @@ const SAMPLE_STOCK_CSV = [
 ].join('\n');
 
 const SAMPLE_TEMPLATES: Array<{
-  label: string;
+  title: string;
   filename: string;
   content: string;
   note: string;
+  requiredCols: string[];
 }> = [
   {
-    label: 'Sales CSV',
+    title: 'Sales',
     filename: 'sample_sales.csv',
     content: SAMPLE_SALES_CSV,
-    note: 'Put your whole period in one file. A new upload replaces the earlier one in analysis. 12+ months gives better forecasts.',
+    note: 'Whole period in one file. New upload replaces old.',
+    requiredCols: ['date', 'product_name', 'quantity', 'value'],
   },
   {
-    label: 'Purchase CSV',
+    title: 'Purchase',
     filename: 'sample_purchase.csv',
     content: SAMPLE_PURCHASE_CSV,
-    note: 'Put your whole period in one file. A new upload replaces the earlier one in analysis. 12+ months gives better forecasts.',
+    note: 'Whole period in one file. New upload replaces old.',
+    requiredCols: ['date', 'product_name', 'quantity', 'value'],
   },
   {
-    label: 'Stock CSV',
+    title: 'Stock',
     filename: 'sample_stock.csv',
     content: SAMPLE_STOCK_CSV,
-    note: 'Upload only your latest closing stock, one file.',
+    note: 'Latest closing stock only.',
+    requiredCols: ['product_name', 'available_quantity'],
   },
 ];
 
@@ -995,8 +999,8 @@ export const UploadDataPage: React.FC = () => {
         {/* STEP 1: Upload Files */}
         {currentStep === 1 && (
           <section key="step-1" className="animate-step-in p-6 flex flex-col gap-5">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              {/* Dropzone */}
+            {/* Full-width Dropzone (~200px tall) + single caption line */}
+            <div className="flex flex-col gap-2">
               <div
                 role="button"
                 tabIndex={0}
@@ -1017,7 +1021,7 @@ export const UploadDataPage: React.FC = () => {
                   setIsDragging(false);
                   processSelectedFiles(e.dataTransfer.files);
                 }}
-                className={`lg:col-span-7 border-2 border-dashed rounded-lg bg-surface-muted p-8 flex flex-col items-center justify-center text-center gap-3 cursor-pointer transition-colors ${
+                className={`w-full min-h-[200px] border-2 border-dashed rounded-lg bg-surface-muted px-6 py-8 flex flex-col items-center justify-center text-center gap-3 cursor-pointer transition-colors ${
                   isDragging
                     ? 'border-accent bg-accent-soft/40'
                     : 'border-line-strong hover:border-ink'
@@ -1034,9 +1038,6 @@ export const UploadDataPage: React.FC = () => {
                   </div>
                   <div className="font-label text-label-md text-accent">or click to browse</div>
                 </div>
-                <p className="font-body text-label-sm text-ink-muted">
-                  Supported formats: Excel (.xlsx, .xls) and CSV (.csv)
-                </p>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1049,70 +1050,56 @@ export const UploadDataPage: React.FC = () => {
                   className="hidden"
                 />
               </div>
+              <p className="font-body text-label-sm text-ink-muted text-center">
+                Excel or CSV, max 10 MB.
+              </p>
+            </div>
 
-              {/* File Requirements */}
-              <aside className="lg:col-span-5 border border-line rounded-lg bg-surface p-5 flex flex-col justify-between gap-4">
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-                      description
-                    </span>
-                    <h2 className="font-display text-label-md text-ink font-semibold">
-                      File Requirements
-                    </h2>
-                  </div>
-                  <ul className="flex flex-col gap-2 font-body text-body-sm text-ink-muted">
-                    <li className="flex items-start gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" />
-                      <span>Excel or CSV files only</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" />
-                      <span>Maximum file size: 10 MB per file</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" />
-                      <span>You can upload multiple files together</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" />
-                      <span>Recommended: Separate files for Sales, Purchase, and Inventory</span>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="flex flex-col gap-2.5 pt-3 border-t border-line">
-                  <div className="flex flex-col gap-2">
-                    {SAMPLE_TEMPLATES.map((tpl) => (
-                      <div key={tpl.filename} className="flex flex-col sm:flex-row sm:items-start gap-x-2.5 gap-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadSampleTemplate(tpl.filename, tpl.content)}
-                          className="inline-flex items-center gap-1 font-label text-label-sm text-accent hover:underline cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            download
-                          </span>
-                          <span>{tpl.label}</span>
-                        </button>
-                        <span className="font-body text-[12px] leading-[17px] text-ink-muted">
+            {/* Three Equal Dataset Cards: Sales, Purchase, Stock */}
+            <div className="flex flex-col gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                {SAMPLE_TEMPLATES.map((tpl) => (
+                  <div
+                    key={tpl.filename}
+                    className="border border-line rounded-lg bg-surface p-4 flex flex-col justify-between gap-3.5"
+                  >
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-col gap-1">
+                        <h2 className="font-display text-label-md text-ink font-semibold">
+                          {tpl.title}
+                        </h2>
+                        <p className="font-body text-[12.5px] leading-[18px] text-ink-muted">
                           {tpl.note}
-                        </span>
+                        </p>
                       </div>
-                    ))}
+                      <div className="flex flex-wrap gap-1.5">
+                        {tpl.requiredCols.map((col) => (
+                          <span
+                            key={col}
+                            className="inline-flex items-center px-2 py-0.5 rounded-sm bg-surface-muted border border-line font-mono text-[11px] text-ink"
+                          >
+                            {col}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSampleTemplate(tpl.filename, tpl.content)}
+                      className="self-start inline-flex items-center gap-1.5 font-label text-label-sm text-accent hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        download
+                      </span>
+                      <span>Download sample</span>
+                    </button>
                   </div>
-                  <p className="font-body text-[12px] leading-[17px] text-ink-muted">
-                    Required: Sales/Purchase (<span className="font-mono text-[11px] text-ink">date</span>,{' '}
-                    <span className="font-mono text-[11px] text-ink">product_name</span>,{' '}
-                    <span className="font-mono text-[11px] text-ink">quantity</span>,{' '}
-                    <span className="font-mono text-[11px] text-ink">value</span>) · Stock (
-                    <span className="font-mono text-[11px] text-ink">product_name</span>,{' '}
-                    <span className="font-mono text-[11px] text-ink">available_quantity</span>) · Optional:{' '}
-                    <span className="font-mono text-[11px] text-ink">product_code</span>,{' '}
-                    <span className="font-mono text-[11px] text-ink">category</span>.
-                  </p>
-                </div>
-              </aside>
+                ))}
+              </div>
+              <p className="font-body text-[12px] text-ink-muted">
+                Optional: <span className="font-mono text-[11px] text-ink">product_code</span>,{' '}
+                <span className="font-mono text-[11px] text-ink">category</span>
+              </p>
             </div>
 
             {uploadError && (
@@ -1191,27 +1178,38 @@ export const UploadDataPage: React.FC = () => {
             </div>
 
             {uploadBatches.length > 0 && (
-              <div className="border border-line rounded-lg bg-surface px-4 py-3 flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
+              <div className="border border-line rounded-lg bg-surface overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-line bg-surface-muted/60 flex items-center justify-between gap-2">
                   <span className="font-label text-label-sm text-ink">Recent Upload History</span>
-                  <span className="font-mono text-mono-sm text-ink-muted">{uploadBatches.length} batches</span>
+                  <span className="font-mono text-[11.5px] text-ink-muted tabular-nums">
+                    {uploadBatches.length} {uploadBatches.length === 1 ? 'batch' : 'batches'}
+                  </span>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {uploadBatches.slice(0, 4).map((b) => (
-                    <span
+                <ul className="divide-y divide-line">
+                  {uploadBatches.slice(0, 5).map((b) => (
+                    <li
                       key={b.batch_id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-muted border border-line font-mono text-[11px] text-ink-muted"
+                      className="px-4 py-2 flex items-center justify-between gap-3 text-[12px]"
                     >
-                      <span className="text-ink font-medium">{b.dataset_type}</span>
-                      <span>·</span>
-                      <span className="truncate max-w-[160px]">{b.file_name}</span>
-                      <span>·</span>
-                      <span className={b.status === 'PROCESSED' ? 'text-ok' : 'text-warn'}>
-                        {b.status} ({b.row_count})
-                      </span>
-                    </span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="font-label font-medium text-ink w-16 shrink-0">
+                          {b.dataset_type}
+                        </span>
+                        <span className="font-mono text-[11.5px] text-ink-muted truncate">
+                          {b.file_name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0 font-mono text-[11.5px] tabular-nums">
+                        <span className="text-ink-muted">
+                          {b.row_count.toLocaleString('en-IN')} rows
+                        </span>
+                        <span className={b.status === 'PROCESSED' ? 'text-ok' : 'text-warn'}>
+                          {b.status}
+                        </span>
+                      </div>
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
             )}
           </section>
