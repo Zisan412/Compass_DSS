@@ -31,12 +31,20 @@ import { useCompass } from '../context/CompassContext';
 import { formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
 
 type RecWorkspaceTab = 'to_order' | 'check_stock' | 'excess_slow' | 'all';
-type SortKey = 'priority' | 'value_desc' | 'qty_desc' | 'stock_asc' | 'name_asc';
+type SortKey = 'priority' | 'stock_value_desc' | 'value_desc' | 'qty_desc' | 'stock_asc' | 'name_asc';
+type ExcessSlowChip = 'all' | 'dead' | 'slow' | 'excess';
 
 const MOVEMENT_CLASSES = ['FAST_MOVING', 'MEDIUM_MOVING', 'SLOW_MOVING', 'NON_MOVING'] as const;
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 5;
-const INITIAL_VISIBLE_ROWS = 200;
+const TABLE_PAGE_SIZE = 20;
+const NO_SUPPLIER_KEY = '__NO_SUPPLIER__';
+
+function getDefaultSortForTab(tab: RecWorkspaceTab): SortKey {
+  if (tab === 'check_stock') return 'stock_asc';
+  if (tab === 'excess_slow') return 'stock_value_desc';
+  return 'priority';
+}
 
 const PRIORITY_RANK: Record<string, number> = {
   CHECK: 0,
@@ -335,8 +343,10 @@ export const RecommendationsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<RecWorkspaceTab>(getInitialTabFromStorage);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All Categories');
-  const [sortBy, setSortBy] = useState<SortKey>('priority');
-  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ROWS);
+  const [supplierFilter, setSupplierFilter] = useState('All Suppliers');
+  const [excessSlowFilter, setExcessSlowFilter] = useState<ExcessSlowChip>('all');
+  const [sortBy, setSortBy] = useState<SortKey>(() => getDefaultSortForTab(getInitialTabFromStorage()));
+  const [currentPage, setCurrentPage] = useState(1);
 
   // To Order rows are ticked by default; track only unticked product IDs
   const [excludedOrderIds, setExcludedOrderIds] = useState<Set<number>>(new Set());
@@ -347,6 +357,17 @@ export const RecommendationsPage: React.FC = () => {
   const [drawerRiskDetail, setDrawerRiskDetail] = useState<ProductRiskDetailResponse | null>(null);
   const [drawerReorderDetail, setDrawerReorderDetail] = useState<ProductReorderDetailResponse | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const handleTabChange = useCallback((nextTab: RecWorkspaceTab) => {
+    setActiveTab(nextTab);
+    setSortBy(getDefaultSortForTab(nextTab));
+    setExcessSlowFilter('all');
+    setCurrentPage(1);
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -791,23 +812,89 @@ export const RecommendationsPage: React.FC = () => {
     }
   }, [showCategoryFilter, categoryFilter]);
 
-  useEffect(() => {
-    setVisibleLimit(INITIAL_VISIBLE_ROWS);
-  }, [activeTab, search, categoryFilter, sortBy]);
-
-  const filteredRows = useMemo(() => {
-    const base =
+  const activeTabBaseRows = useMemo(
+    () =>
       activeTab === 'to_order'
         ? tabBuckets.toOrder
         : activeTab === 'check_stock'
           ? tabBuckets.checkStock
           : activeTab === 'excess_slow'
             ? tabBuckets.excessSlow
-            : tabBuckets.all;
+            : tabBuckets.all,
+    [activeTab, tabBuckets],
+  );
 
+  const supplierOptions = useMemo(() => {
+    if (activeTab === 'to_order') return [];
+    const names = new Set<string>();
+    let hasMissing = false;
+    for (const r of activeTabBaseRows) {
+      const trimmed = r.supplier?.trim();
+      if (trimmed) {
+        names.add(trimmed);
+      } else {
+        hasMissing = true;
+      }
+    }
+    const opts = Array.from(names)
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ value: name, label: name }));
+    if (hasMissing) {
+      opts.push({ value: NO_SUPPLIER_KEY, label: 'No supplier recorded' });
+    }
+    return opts;
+  }, [activeTab, activeTabBaseRows]);
+
+  const showSupplierFilter = activeTab !== 'to_order' && supplierOptions.length > 0;
+
+  useEffect(() => {
+    if (
+      activeTab !== 'to_order' &&
+      supplierFilter !== 'All Suppliers' &&
+      !supplierOptions.some((o) => o.value === supplierFilter)
+    ) {
+      setSupplierFilter('All Suppliers');
+    }
+  }, [activeTab, supplierFilter, supplierOptions]);
+
+  const excessSlowChipCounts = useMemo(() => {
+    let dead = 0;
+    let slow = 0;
+    let excess = 0;
+    for (const r of tabBuckets.excessSlow) {
+      if (r.deadItem) dead += 1;
+      if (r.slowItem) slow += 1;
+      if (r.excessItem) excess += 1;
+    }
+    return { all: tabBuckets.excessSlow.length, dead, slow, excess };
+  }, [tabBuckets.excessSlow]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab, search, categoryFilter, supplierFilter, excessSlowFilter, sortBy]);
+
+  useEffect(() => {
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, [currentPage]);
+
+  const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = base.filter((row) => {
+    const filtered = activeTabBaseRows.filter((row) => {
       if (categoryFilter !== 'All Categories' && row.category !== categoryFilter) return false;
+      if (activeTab !== 'to_order' && supplierFilter !== 'All Suppliers') {
+        const rowKey = row.supplier?.trim() || NO_SUPPLIER_KEY;
+        if (rowKey !== supplierFilter) return false;
+      }
+      if (activeTab === 'excess_slow' && excessSlowFilter !== 'all') {
+        if (excessSlowFilter === 'dead' && !row.deadItem) return false;
+        if (excessSlowFilter === 'slow' && !row.slowItem) return false;
+        if (excessSlowFilter === 'excess' && !row.excessItem) return false;
+      }
       if (!q) return true;
       return (
         row.productName.toLowerCase().includes(q) ||
@@ -835,6 +922,12 @@ export const RecommendationsPage: React.FC = () => {
     }
 
     sorted.sort((a, b) => {
+      if (sortBy === 'stock_value_desc') {
+        const sva = a.stockValue ?? a.excessValue ?? -1;
+        const svb = b.stockValue ?? b.excessValue ?? -1;
+        if (svb !== sva) return svb - sva;
+        return a.productName.localeCompare(b.productName);
+      }
       if (sortBy === 'value_desc') {
         return (getRowEstValue(b) ?? -1) - (getRowEstValue(a) ?? -1);
       }
@@ -844,7 +937,8 @@ export const RecommendationsPage: React.FC = () => {
       if (sortBy === 'stock_asc') {
         const sa = a.currentStock ?? Number.POSITIVE_INFINITY;
         const sb = b.currentStock ?? Number.POSITIVE_INFINITY;
-        return sa - sb;
+        if (sa !== sb) return sa - sb;
+        return a.productName.localeCompare(b.productName);
       }
       if (sortBy === 'name_asc') {
         return a.productName.localeCompare(b.productName);
@@ -856,7 +950,17 @@ export const RecommendationsPage: React.FC = () => {
     });
 
     return sorted;
-  }, [activeTab, tabBuckets, search, categoryFilter, sortBy, getRowEstValue, getEffectiveQty]);
+  }, [
+    activeTab,
+    activeTabBaseRows,
+    search,
+    categoryFilter,
+    supplierFilter,
+    excessSlowFilter,
+    sortBy,
+    getRowEstValue,
+    getEffectiveQty,
+  ]);
 
   const supplierOrderCards = useMemo(() => {
     if (activeTab !== 'to_order') return [];
@@ -920,9 +1024,14 @@ export const RecommendationsPage: React.FC = () => {
     });
   }, [activeTab, filteredRows, excludedOrderIds, getRowEstValue, getEffectiveQty]);
 
-  const visibleRows = useMemo(
-    () => filteredRows.slice(0, visibleLimit),
-    [filteredRows, visibleLimit],
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / TABLE_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStartIndex = (safePage - 1) * TABLE_PAGE_SIZE;
+  const pageEndIndex = Math.min(pageStartIndex + TABLE_PAGE_SIZE, filteredRows.length);
+
+  const pageRows = useMemo(
+    () => filteredRows.slice(pageStartIndex, pageStartIndex + TABLE_PAGE_SIZE),
+    [filteredRows, pageStartIndex],
   );
 
   // Summary strip figures (strictly computed from API data)
@@ -1329,7 +1438,7 @@ export const RecommendationsPage: React.FC = () => {
       >
         <button
           type="button"
-          onClick={() => setActiveTab('to_order')}
+          onClick={() => handleTabChange('to_order')}
           className="px-5 py-4 flex flex-col gap-1 text-left hover:bg-surface-muted transition-colors cursor-pointer"
           title={formatExactINR(summaryStats.toOrderValue)}
         >
@@ -1352,7 +1461,7 @@ export const RecommendationsPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveTab('check_stock')}
+          onClick={() => handleTabChange('check_stock')}
           className="px-5 py-4 flex flex-col gap-1 text-left hover:bg-surface-muted transition-colors cursor-pointer"
         >
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Check stock</span>
@@ -1369,7 +1478,7 @@ export const RecommendationsPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveTab('excess_slow')}
+          onClick={() => handleTabChange('excess_slow')}
           className="px-5 py-4 flex flex-col gap-1 text-left hover:bg-surface-muted transition-colors cursor-pointer"
           title={summaryStats.excessSlowValue > 0 ? formatExactINR(summaryStats.excessSlowValue) : undefined}
         >
@@ -1392,8 +1501,14 @@ export const RecommendationsPage: React.FC = () => {
         </button>
       </section>
 
-      {/* Shared tabs + toolbar strip */}
-      <section className="bg-surface border border-line rounded-lg px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 min-w-0">
+      {/* Shared tabs + toolbar strip (sticky on Check Stock, Excess & Slow, and All) */}
+      <section
+        className={`bg-surface border border-line rounded-lg px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 min-w-0 ${
+          activeTab !== 'to_order'
+            ? 'sticky top-0 z-20 shadow-[0_6px_16px_-14px_rgba(20,20,23,0.18)]'
+            : ''
+        }`}
+      >
         <div className="inline-flex flex-wrap items-center gap-1 rounded-md bg-rail/80 p-0.5 border border-line" role="tablist">
           {(
             [
@@ -1410,7 +1525,7 @@ export const RecommendationsPage: React.FC = () => {
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleTabChange(tab.id)}
                 className={`px-3 py-1.5 rounded-sm font-label text-label-sm transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 border ${
                   isSelected
                     ? 'bg-surface text-ink border-line font-semibold'
@@ -1452,6 +1567,20 @@ export const RecommendationsPage: React.FC = () => {
             />
           </div>
 
+          {showSupplierFilter && (
+            <EditorialSelect
+              ariaLabel="Supplier filter"
+              size="sm"
+              value={supplierFilter}
+              onChange={setSupplierFilter}
+              options={[
+                { value: 'All Suppliers', label: 'All Suppliers' },
+                ...supplierOptions,
+              ]}
+              className="min-w-[156px]"
+            />
+          )}
+
           {showCategoryFilter && (
             <EditorialSelect
               ariaLabel="Category filter"
@@ -1473,13 +1602,17 @@ export const RecommendationsPage: React.FC = () => {
               value={sortBy}
               onChange={(v) => setSortBy(v as SortKey)}
               options={[
+                { value: 'stock_value_desc', label: 'Sort: Stock value' },
+                {
+                  value: 'stock_asc',
+                  label: activeTab === 'check_stock' ? 'Sort: Most negative' : 'Sort: Lowest stock',
+                },
                 { value: 'priority', label: 'Sort: Priority' },
                 { value: 'value_desc', label: 'Sort: Est. value' },
                 { value: 'qty_desc', label: 'Sort: Qty' },
-                { value: 'stock_asc', label: 'Sort: Lowest stock' },
                 { value: 'name_asc', label: 'Sort: Name' },
               ]}
-              className="min-w-[148px]"
+              className="min-w-[156px]"
             />
           )}
         </div>
@@ -1740,7 +1873,7 @@ export const RecommendationsPage: React.FC = () => {
           )}
         </div>
       ) : (
-        /* Other tabs (Check Stock, Excess & Slow, All): full-width table */
+        /* Other tabs (Check Stock, Excess & Slow, All): full-width paginated table with sticky header */
         <section className="bg-surface border border-line rounded-lg flex flex-col min-w-0 w-full">
           {/* Context note when viewing All while negative stock exists */}
           {activeTab === 'all' && tabBuckets.checkStock.length > 0 && (
@@ -1751,7 +1884,7 @@ export const RecommendationsPage: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => setActiveTab('check_stock')}
+                onClick={() => handleTabChange('check_stock')}
                 className="font-label text-label-sm text-danger hover:underline whitespace-nowrap cursor-pointer"
               >
                 Open Check Stock
@@ -1759,28 +1892,88 @@ export const RecommendationsPage: React.FC = () => {
             </div>
           )}
 
-          {/* Table */}
-          <div className="w-full overflow-x-auto">
+          {/* Excess & Slow filter chips: All, Dead, Slow, Excess */}
+          {activeTab === 'excess_slow' && (
+            <div className="px-5 py-2.5 border-b border-line bg-surface flex flex-wrap items-center gap-2 rounded-t-lg">
+              {(
+                [
+                  {
+                    id: 'all' as const,
+                    label: 'All',
+                    count: excessSlowChipCounts.all,
+                    activeClass: 'bg-ink text-surface border-ink',
+                  },
+                  {
+                    id: 'dead' as const,
+                    label: 'Dead',
+                    count: excessSlowChipCounts.dead,
+                    activeClass: 'bg-danger-soft text-danger border-danger/30 font-semibold',
+                  },
+                  {
+                    id: 'slow' as const,
+                    label: 'Slow',
+                    count: excessSlowChipCounts.slow,
+                    activeClass: 'bg-warn-soft text-warn border-warn/30 font-semibold',
+                  },
+                  {
+                    id: 'excess' as const,
+                    label: 'Excess',
+                    count: excessSlowChipCounts.excess,
+                    activeClass: 'bg-warn-soft text-warn border-warn/30 font-semibold',
+                  },
+                ] as const
+              ).map((chip) => {
+                const isActive = excessSlowFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() =>
+                      setExcessSlowFilter((prev) =>
+                        chip.id === 'all' ? 'all' : prev === chip.id ? 'all' : chip.id,
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-sm border font-label text-label-sm transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? chip.activeClass
+                        : 'bg-surface text-ink-muted border-line hover:text-ink hover:bg-surface-muted'
+                    }`}
+                  >
+                    <span>{chip.label}</span>
+                    <span className="font-mono text-[11.5px] tabular-nums opacity-80">
+                      {chip.count.toLocaleString('en-IN')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Table with sticky header inside scroll container */}
+          <div ref={tableScrollRef} className="w-full overflow-auto max-h-[calc(100vh-190px)]">
             <table className="w-full border-collapse text-left min-w-[640px]">
-              <thead>
-                <tr className="border-b border-line bg-surface-muted/70">
-                  <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted font-medium">Product</th>
-                  <th className="px-3 py-2.5 font-label text-label-sm text-ink-muted font-medium text-right w-[112px]">
+              <thead className="sticky top-0 z-10 bg-surface-muted">
+                <tr>
+                  <th className="px-5 py-2.5 bg-surface-muted font-label text-label-sm text-ink-muted font-medium shadow-[inset_0_-1px_0_0_var(--color-line)]">
+                    Product
+                  </th>
+                  <th className="px-3 py-2.5 bg-surface-muted font-label text-label-sm text-ink-muted font-medium text-right w-[112px] shadow-[inset_0_-1px_0_0_var(--color-line)]">
                     Stock
                   </th>
-                  <th className="px-3 py-2.5 font-label text-label-sm text-ink-muted font-medium text-right w-[104px]">
+                  <th className="px-3 py-2.5 bg-surface-muted font-label text-label-sm text-ink-muted font-medium text-right w-[104px] shadow-[inset_0_-1px_0_0_var(--color-line)]">
                     Qty
                   </th>
-                  <th className="px-3 py-2.5 font-label text-label-sm text-ink-muted font-medium w-[116px]">
+                  <th className="px-3 py-2.5 bg-surface-muted font-label text-label-sm text-ink-muted font-medium w-[116px] shadow-[inset_0_-1px_0_0_var(--color-line)]">
                     Priority
                   </th>
-                  <th className="px-5 py-2.5 font-label text-label-sm text-ink-muted font-medium text-right w-[116px]">
-                    Est. value
+                  <th className="px-5 py-2.5 bg-surface-muted font-label text-label-sm text-ink-muted font-medium text-right w-[124px] shadow-[inset_0_-1px_0_0_var(--color-line)]">
+                    {activeTab === 'excess_slow' ? 'Stock value' : 'Est. value'}
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {visibleRows.length === 0 ? (
+                {pageRows.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-5 py-14 text-center">
                       <div className="flex flex-col items-center gap-1.5">
@@ -1788,7 +1981,10 @@ export const RecommendationsPage: React.FC = () => {
                           inventory_2
                         </span>
                         <div className="font-label text-label-md text-ink">
-                          {search || categoryFilter !== 'All Categories'
+                          {search ||
+                          categoryFilter !== 'All Categories' ||
+                          supplierFilter !== 'All Suppliers' ||
+                          (activeTab === 'excess_slow' && excessSlowFilter !== 'all')
                             ? 'No matching products'
                             : activeTab === 'check_stock'
                               ? 'No negative stock items found'
@@ -1796,12 +1992,17 @@ export const RecommendationsPage: React.FC = () => {
                                 ? 'No excess or slow-moving products flagged'
                                 : 'No products evaluated yet'}
                         </div>
-                        {(search || categoryFilter !== 'All Categories') && (
+                        {(search ||
+                          categoryFilter !== 'All Categories' ||
+                          supplierFilter !== 'All Suppliers' ||
+                          (activeTab === 'excess_slow' && excessSlowFilter !== 'all')) && (
                           <button
                             type="button"
                             onClick={() => {
                               setSearch('');
                               setCategoryFilter('All Categories');
+                              setSupplierFilter('All Suppliers');
+                              setExcessSlowFilter('all');
                             }}
                             className="font-label text-label-sm text-accent hover:underline mt-1 cursor-pointer"
                           >
@@ -1812,9 +2013,12 @@ export const RecommendationsPage: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  visibleRows.map((row) => {
+                  pageRows.map((row) => {
                     const qty = getEffectiveQty(row);
-                    const estValue = getRowEstValue(row);
+                    const estValue =
+                      activeTab === 'excess_slow'
+                        ? row.stockValue ?? row.excessValue ?? null
+                        : getRowEstValue(row);
                     const pres = priorityPresentation(row.priorityKey);
                     const plainLine = buildShortPlainLine(row);
                     const rop = row.reorderItem?.reorder_point ?? null;
@@ -1920,27 +2124,35 @@ export const RecommendationsPage: React.FC = () => {
             </table>
           </div>
 
-          {/* Show more footer for large catalogs */}
-          {filteredRows.length > visibleRows.length && (
-            <div className="px-5 py-3 border-t border-line flex items-center justify-between gap-3 bg-surface-muted/40">
-              <span className="font-body text-body-sm text-ink-muted tabular-nums">
-                Showing {visibleRows.length.toLocaleString('en-IN')} of{' '}
-                {filteredRows.length.toLocaleString('en-IN')} products
+          {/* Pagination footer: 20 rows per page */}
+          {filteredRows.length > 0 && (
+            <div className="px-5 py-3 border-t border-line flex flex-wrap items-center justify-between gap-3 bg-surface-muted/50 rounded-b-lg">
+              <span className="font-body text-body-sm text-ink-muted font-mono tabular-nums">
+                {(pageStartIndex + 1).toLocaleString('en-IN')}-{pageEndIndex.toLocaleString('en-IN')} of{' '}
+                {filteredRows.length.toLocaleString('en-IN')}
               </span>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setVisibleLimit((prev) => prev + INITIAL_VISIBLE_ROWS)}
-                  className="font-label text-label-sm text-accent hover:underline cursor-pointer"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                  className="btn-tactile inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-sm disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
                 >
-                  Show {Math.min(INITIAL_VISIBLE_ROWS, filteredRows.length - visibleRows.length)} more
+                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                    chevron_left
+                  </span>
+                  <span>Previous</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setVisibleLimit(filteredRows.length)}
-                  className="font-label text-label-sm text-ink-muted hover:text-ink hover:underline cursor-pointer"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                  className="btn-tactile inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-line bg-surface text-ink hover:bg-surface-muted font-label text-label-sm disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
                 >
-                  Show all
+                  <span>Next</span>
+                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                    chevron_right
+                  </span>
                 </button>
               </div>
             </div>
