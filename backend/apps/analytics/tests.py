@@ -397,6 +397,125 @@ class AnalyticsAndForecastingTests(APITestCase):
         self.assertEqual(inv['zero_stock_count'], 1)
         self.assertEqual(inv['negative_stock_sample'][0]['current_stock'], -5.0)
 
+    def test_5_stock_ageing_endpoint_positive_only_snapshot_ref_never_sold_no_1000_limit(self):
+        from datetime import timedelta
+
+        snap_dt = date(2026, 9, 30)
+        sales_b = UploadBatch.objects.create(
+            business=self.biz_a, dataset_type='Sales', file_name='ageing_sales.xlsx', status='PROCESSED', row_count=6
+        )
+        stock_b = UploadBatch.objects.create(
+            business=self.biz_a, dataset_type='Stock', file_name='ageing_stock.xlsx', status='PROCESSED', row_count=1062
+        )
+
+        # Create 4 sold products at 10, 45, 75, and 120 days before snapshot date 2026-09-30
+        aged_specs = [
+            ('AGE-0-30', 'Sold 10d Ago', 10, Decimal('5.00'), Decimal('1000.00')),
+            ('AGE-31-60', 'Sold 45d Ago', 45, Decimal('5.00'), Decimal('2000.00')),
+            ('AGE-61-90', 'Sold 75d Ago', 75, Decimal('5.00'), Decimal('3000.00')),
+            ('AGE-90P', 'Sold 120d Ago', 120, Decimal('5.00'), Decimal('4000.00')),
+        ]
+        aged_products = [
+            Product.objects.create(business=self.biz_a, product_code=code, product_name=name, category='Tyres')
+            for code, name, _, _, _ in aged_specs
+        ]
+        p_neg = Product.objects.create(business=self.biz_a, product_code='AGE-NEG', product_name='Negative Stock', category='Tyres')
+        p_zero = Product.objects.create(business=self.biz_a, product_code='AGE-ZERO', product_name='Zero Stock', category='Tyres')
+        p_null_val = Product.objects.create(business=self.biz_a, product_code='AGE-NULLV', product_name='Never Sold Null Val', category='Tyres')
+
+        never_sold_products = Product.objects.bulk_create([
+            Product(business=self.biz_a, product_code=f'NS-{i:04d}', product_name=f'Never Sold Item {i}', category='Tubes')
+            for i in range(1055)
+        ], batch_size=500)
+
+        sales_objs = [
+            SalesRecord(
+                business=self.biz_a,
+                product=prod,
+                batch=sales_b,
+                sale_date=snap_dt - timedelta(days=days_ago),
+                quantity=Decimal('1.00'),
+                selling_rate=Decimal('500.00'),
+                sales_value=Decimal('500.00'),
+            )
+            for prod, (_, _, days_ago, _, _) in zip(aged_products, aged_specs)
+        ]
+        # Negative & zero stock also have recent sales; both must be excluded (positive stock only)
+        for p in (p_neg, p_zero):
+            sales_objs.append(
+                SalesRecord(
+                    business=self.biz_a,
+                    product=p,
+                    batch=sales_b,
+                    sale_date=snap_dt - timedelta(days=10),
+                    quantity=Decimal('1.00'),
+                    selling_rate=Decimal('100.00'),
+                    sales_value=Decimal('100.00'),
+                )
+            )
+        SalesRecord.objects.bulk_create(sales_objs)
+
+        stock_objs = [
+            StockRecord(
+                business=self.biz_a, product=prod, batch=stock_b, stock_date=snap_dt, available_quantity=qty, stock_value=val
+            )
+            for prod, (_, _, _, qty, val) in zip(aged_products, aged_specs)
+        ] + [
+            StockRecord(business=self.biz_a, product=p_neg, batch=stock_b, stock_date=snap_dt, available_quantity=Decimal('-5.00'), stock_value=Decimal('-500.00')),
+            StockRecord(business=self.biz_a, product=p_zero, batch=stock_b, stock_date=snap_dt, available_quantity=Decimal('0.00'), stock_value=Decimal('0.00')),
+            StockRecord(business=self.biz_a, product=p_null_val, batch=stock_b, stock_date=snap_dt, available_quantity=Decimal('3.00'), stock_value=None),
+        ] + [
+            StockRecord(business=self.biz_a, product=p, batch=stock_b, stock_date=snap_dt, available_quantity=Decimal('2.00'), stock_value=Decimal('100.00'))
+            for p in never_sold_products
+        ]
+        StockRecord.objects.bulk_create(stock_objs, batch_size=500)
+
+        self._auth_a()
+        run_resp = self.client.post(
+            reverse('analytics-run'),
+            {'sales_batch_id': sales_b.batch_id, 'stock_batch_id': stock_b.batch_id},
+            format='json',
+        )
+        self.assertEqual(run_resp.status_code, status.HTTP_201_CREATED)
+        run_id = run_resp.json()['analysis_id']
+
+        # Confirm products endpoint stays capped at 1,000 rows
+        prod_resp = self.client.get(reverse('analytics-products'), {'movement': 'NON_MOVING', 'limit': 1000, 'analysis_id': run_id}).json()
+        self.assertGreater(prod_resp['total'], 1000)
+        self.assertEqual(len(prod_resp['products']), 1000)
+
+        # Stock ageing endpoint returns full server-side bucket totals with snapshot date reference (2026-09-30)
+        age_resp = self.client.get(reverse('analytics-stock-ageing'), {'analysis_id': run_id})
+        self.assertEqual(age_resp.status_code, status.HTTP_200_OK)
+        data = age_resp.json()
+        self.assertTrue(data['has_analysis'])
+        self.assertTrue(data['has_stock_snapshot'])
+        self.assertEqual(data['snapshot_date'], '2026-09-30')
+        self.assertEqual(data['total_products'], 1060)  # 4 aged + 1055 never sold + 1 null-val never sold (neg & zero excluded)
+        self.assertEqual(data['total_missing_value'], 1)
+        self.assertEqual(data['total_stock_value'], 115500.0)
+
+        by_key = {b['key']: b for b in data['buckets']}
+        self.assertEqual(by_key['d0_30']['product_count'], 1)
+        self.assertEqual(by_key['d0_30']['stock_value'], 1000.0)
+        self.assertEqual(by_key['d31_60']['product_count'], 1)
+        self.assertEqual(by_key['d31_60']['stock_value'], 2000.0)
+        self.assertEqual(by_key['d61_90']['product_count'], 1)
+        self.assertEqual(by_key['d61_90']['stock_value'], 3000.0)
+        self.assertEqual(by_key['d90_plus']['product_count'], 1057)  # 1 sold 120d ago + 1056 never sold
+        self.assertEqual(by_key['d90_plus']['never_sold_count'], 1056)
+        self.assertEqual(by_key['d90_plus']['missing_value_count'], 1)
+        self.assertEqual(by_key['d90_plus']['stock_value'], 109500.0)
+
+        # User B isolation
+        self._auth_b()
+        b_resp = self.client.get(reverse('analytics-stock-ageing')).json()
+        self.assertFalse(b_resp['has_analysis'])
+        self.assertEqual(
+            self.client.get(reverse('analytics-stock-ageing'), {'analysis_id': run_id}).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
 
 class InventoryRiskAnalysisTests(APITestCase):
     """Comprehensive Phase 6 unit, integration, and API tests for Inventory Risk Analysis."""

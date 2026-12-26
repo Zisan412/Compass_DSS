@@ -320,6 +320,29 @@ export function getProductModelComparisonApi(
   );
 }
 
+export interface StockAgeingBucketData {
+  key: 'd0_30' | 'd31_60' | 'd61_90' | 'd90_plus';
+  label: string;
+  min_days: number;
+  max_days: number | null;
+  product_count: number;
+  stock_value: number;
+  missing_value_count: number;
+  never_sold_count: number;
+}
+
+export interface StockAgeingResponse {
+  has_analysis: boolean;
+  has_stock_snapshot: boolean;
+  analysis_id: number | null;
+  snapshot_date: string | null;
+  total_products: number;
+  total_stock_value: number;
+  total_missing_value: number;
+  has_any_value: boolean;
+  buckets: StockAgeingBucketData[];
+}
+
 export function getInventorySummaryApi(analysisId?: number): Promise<{
   has_analysis: boolean;
   analysis_id?: number;
@@ -328,6 +351,14 @@ export function getInventorySummaryApi(analysisId?: number): Promise<{
 }> {
   const qs = analysisId ? `?analysis_id=${analysisId}` : '';
   return apiRequest(`/api/analytics/inventory-summary/${qs}`, {
+    method: 'GET',
+    auth: true,
+  });
+}
+
+export function getStockAgeingApi(analysisId?: number): Promise<StockAgeingResponse> {
+  const qs = analysisId ? `?analysis_id=${analysisId}` : '';
+  return apiRequest<StockAgeingResponse>(`/api/analytics/stock-ageing/${qs}`, {
     method: 'GET',
     auth: true,
   });

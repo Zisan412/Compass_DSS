@@ -13,6 +13,7 @@ from apps.analytics.services.analysis_service import (
     execute_analytics_and_forecasting,
     load_analysis_report,
 )
+from apps.analytics.services.analytics_engine import compute_stock_ageing
 from apps.analytics.services.data_loader import AnalyticsInputError
 from apps.analytics.services.forecasting_engine import ALLOWED_MODELS
 from apps.inventory.models import Product
@@ -328,6 +329,43 @@ class InventorySummaryView(APIView):
             'analysis_id': run.analysis_id,
             'warnings': report.get('warnings', []),
             'inventory_summary': report['inventory_summary'],
+        })
+
+
+class StockAgeingView(APIView):
+    """GET /api/analytics/stock-ageing/ — server-computed positive stock ageing buckets (no 1,000 cap)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        business = _get_user_business(request)
+        if business is None:
+            return Response({'detail': 'Authenticated user has no associated business.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            run = _get_target_run(business, request.query_params.get('analysis_id'))
+        except AnalyticsInputError as exc:
+            return Response({'detail': str(exc)}, status=exc.status_code)
+
+        if run is None:
+            return Response({
+                'has_analysis': False,
+                'has_stock_snapshot': False,
+                'analysis_id': None,
+                'snapshot_date': None,
+                'total_products': 0,
+                'total_stock_value': 0.0,
+                'total_missing_value': 0,
+                'has_any_value': False,
+                'buckets': [],
+            })
+
+        report = load_analysis_report(run)
+        ageing = compute_stock_ageing(report)
+        return Response({
+            'has_analysis': True,
+            'analysis_id': run.analysis_id,
+            **ageing,
         })
 
 

@@ -34,6 +34,7 @@ from apps.analytics.views import (
     PurchaseTrendsView,
     RunAnalyticsView,
     SalesTrendsView,
+    StockAgeingView,
 )
 
 urlpatterns = [
@@ -44,6 +45,7 @@ urlpatterns = [
     path('trends/purchase/', PurchaseTrendsView.as_view(), name='analytics-purchase-trends'),
     path('products/', ProductPerformanceView.as_view(), name='analytics-products'),
     path('inventory-summary/', InventorySummaryView.as_view(), name='analytics-inventory-summary'),
+    path('stock-ageing/', StockAgeingView.as_view(), name='analytics-stock-ageing'),
     path('forecasts/', DemandForecastListView.as_view(), name='analytics-forecasts'),
     path(
         'forecasts/<int:product_id>/comparison/',

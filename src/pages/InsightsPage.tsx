@@ -18,10 +18,12 @@ import {
   type ProductAnalyticsItem,
   type ReorderLatestResponse,
   type RiskLatestResponse,
+  type StockAgeingResponse,
   getLatestAnalyticsApi,
   getLatestRiskSummaryApi,
   getProductPerformanceApi,
   getReorderSummaryApi,
+  getStockAgeingApi,
   runAnalyticsApi,
   runRiskAnalysisApi,
 } from '../api/analytics';
@@ -32,7 +34,7 @@ import { EditorialSelect, type EditorialSelectOption } from '../components/Edito
 import { useCompass } from '../context/CompassContext';
 import { formatAxisINR, formatCompactINR, formatQuantity } from '../utils/formatters';
 
-type PeriodKey = '6m' | '12m' | 'all';
+type PeriodKey = '3m' | '6m' | '12m' | '24m' | 'all';
 
 // Consistent palette matching HomePage
 const SALES_TEAL = '#0F766E';
@@ -66,26 +68,6 @@ function formatWholeINR(value: number | null | undefined, fallback = '—'): str
   const sign = rounded < 0 ? '-' : '';
   return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
 }
-
-function parseIsoUtcMs(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
-  if (!match) return null;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
-  return Date.UTC(y, m - 1, d);
-}
-
-function diffUtcDays(laterIso: string, earlierIso: string): number | null {
-  const laterMs = parseIsoUtcMs(laterIso);
-  const earlierMs = parseIsoUtcMs(earlierIso);
-  if (laterMs === null || earlierMs === null) return null;
-  return Math.floor((laterMs - earlierMs) / 86_400_000);
-}
-
-const MOVEMENT_CLASSES = ['FAST_MOVING', 'MEDIUM_MOVING', 'SLOW_MOVING', 'NON_MOVING'] as const;
 
 interface StockAgingBucket {
   key: 'd0_30' | 'd31_60' | 'd61_90' | 'd90_plus';
@@ -213,10 +195,10 @@ const DemandTooltip: React.FC<MinimalTooltipProps> = ({ active, payload }) => {
   if (!active || !payload || payload.length === 0) return null;
   const row = payload[0]?.payload as
     | {
-        fullLabel?: string;
-        actualQty?: number | null;
-        activeProducts?: number;
-      }
+      fullLabel?: string;
+      actualQty?: number | null;
+      activeProducts?: number;
+    }
     | undefined;
   if (!row) return null;
 
@@ -361,9 +343,9 @@ export const InsightsPage: React.FC = () => {
   const prefersReducedMotion = usePrefersReducedMotion();
 
   const [analytics, setAnalytics] = useState<LatestAnalyticsResponse | null>(null);
-  const [productsFallback, setProductsFallback] = useState<ProductAnalyticsItem[]>([]);
-  const [productsTruncated, setProductsTruncated] = useState(false);
-  const [productsLoadFailed, setProductsLoadFailed] = useState(false);
+  const [topFallbackProducts, setTopFallbackProducts] = useState<ProductAnalyticsItem[]>([]);
+  const [stockAgeingResp, setStockAgeingResp] = useState<StockAgeingResponse | null>(null);
+  const [stockAgeingFailed, setStockAgeingFailed] = useState(false);
   const [riskSummary, setRiskSummary] = useState<RiskLatestResponse | null>(null);
   const [reorderSummary, setReorderSummary] = useState<ReorderLatestResponse | null>(null);
 
@@ -371,7 +353,7 @@ export const InsightsPage: React.FC = () => {
   const [runningAnalysis, setRunningAnalysis] = useState(false);
   const [runningRisk, setRunningRisk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [period, setPeriod] = useState<PeriodKey>('6m');
+  const [period, setPeriod] = useState<PeriodKey>('all');
   const [showAllTop, setShowAllTop] = useState(false);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
@@ -385,9 +367,9 @@ export const InsightsPage: React.FC = () => {
   const loadAnalytics = useCallback(async () => {
     if (!isAuthenticated || !getStoredTokens()) {
       setAnalytics(null);
-      setProductsFallback([]);
-      setProductsTruncated(false);
-      setProductsLoadFailed(false);
+      setTopFallbackProducts([]);
+      setStockAgeingResp(null);
+      setStockAgeingFailed(false);
       setRiskSummary(null);
       setReorderSummary(null);
       return;
@@ -399,48 +381,41 @@ export const InsightsPage: React.FC = () => {
       const latest = await getLatestAnalyticsApi();
       setAnalytics(latest);
       if (!latest.has_analysis || !latest.analysis_id) {
-        setProductsFallback([]);
-        setProductsTruncated(false);
-        setProductsLoadFailed(false);
+        setTopFallbackProducts([]);
+        setStockAgeingResp(null);
+        setStockAgeingFailed(false);
         setRiskSummary(null);
         setReorderSummary(null);
         return;
       }
 
       const analysisId = latest.analysis_id;
-      const [riskSettled, reorderSettled, ...movementSettled] = await Promise.allSettled([
+      const needsTopFallback = !(latest.highlights?.top_selling_by_value && latest.highlights.top_selling_by_value.length > 0);
+      const [riskSettled, reorderSettled, ageingSettled, topSettled] = await Promise.allSettled([
         getLatestRiskSummaryApi(analysisId),
         getReorderSummaryApi(analysisId),
-        ...MOVEMENT_CLASSES.map((movement) =>
-          getProductPerformanceApi({ movement, limit: 1000, analysis_id: analysisId }),
-        ),
+        getStockAgeingApi(analysisId),
+        needsTopFallback
+          ? getProductPerformanceApi({ filter: 'top', limit: 10, analysis_id: analysisId })
+          : Promise.resolve(null),
       ]);
 
       setRiskSummary(riskSettled.status === 'fulfilled' ? riskSettled.value : null);
       setReorderSummary(reorderSettled.status === 'fulfilled' ? reorderSettled.value : null);
 
-      const byId = new Map<number, ProductAnalyticsItem>();
-      let anyTruncated = false;
-      let anyFailed = false;
-      for (const settled of movementSettled) {
-        if (settled.status !== 'fulfilled') {
-          anyFailed = true;
-          continue;
-        }
-        const payload = settled.value;
-        const rows = payload.products || [];
-        if (typeof payload.total === 'number' && payload.total > rows.length) {
-          anyTruncated = true;
-        }
-        for (const item of rows) {
-          if (!byId.has(item.product_id)) {
-            byId.set(item.product_id, item);
-          }
-        }
+      if (ageingSettled.status === 'fulfilled') {
+        setStockAgeingResp(ageingSettled.value);
+        setStockAgeingFailed(false);
+      } else {
+        setStockAgeingResp(null);
+        setStockAgeingFailed(true);
       }
-      setProductsFallback(Array.from(byId.values()));
-      setProductsTruncated(anyTruncated);
-      setProductsLoadFailed(anyFailed);
+
+      if (topSettled.status === 'fulfilled' && topSettled.value) {
+        setTopFallbackProducts(topSettled.value.products || []);
+      } else {
+        setTopFallbackProducts([]);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load insights.');
     } finally {
@@ -493,31 +468,25 @@ export const InsightsPage: React.FC = () => {
   const periodOptions = useMemo<EditorialSelectOption[]>(() => {
     const total = allTrends.length;
     const opts: EditorialSelectOption[] = [];
+    if (total > 3) opts.push({ value: '3m', label: 'Last 3 months' });
     if (total > 6) opts.push({ value: '6m', label: 'Last 6 months' });
     if (total > 12) opts.push({ value: '12m', label: 'Last 12 months' });
-    opts.push({
-      value: 'all',
-      label:
-        total === 6
-          ? 'Last 6 months'
-          : total === 12
-            ? 'Last 12 months'
-            : total > 0
-              ? `All ${total} months`
-              : 'All months',
-    });
+    if (total > 24) opts.push({ value: '24m', label: 'Last 24 months' });
+    opts.push({ value: 'all', label: total > 0 ? `All ${total} months` : 'All months' });
     return opts;
   }, [allTrends.length]);
 
   useEffect(() => {
-    if (allTrends.length > 0 && !periodOptions.some((o) => o.value === period)) {
+    if (!periodOptions.some((o) => o.value === period)) {
       setPeriod('all');
     }
-  }, [allTrends.length, period, periodOptions]);
+  }, [period, periodOptions]);
 
   const periodTrends = useMemo(() => {
+    if (period === '3m') return allTrends.slice(-3);
     if (period === '6m') return allTrends.slice(-6);
     if (period === '12m') return allTrends.slice(-12);
+    if (period === '24m') return allTrends.slice(-24);
     return allTrends;
   }, [allTrends, period]);
 
@@ -527,27 +496,24 @@ export const InsightsPage: React.FC = () => {
   const reorder = reorderSummary?.has_reorder_analysis ? reorderSummary.summary ?? null : null;
   const reorderCount = reorder?.products_requiring_reorder ?? null;
 
-  // --- Summary strip metrics (matched to selected chart period) ---
-  const periodMonths = periodTrends.length;
-  const isFullPeriod = periodMonths > 0 && periodMonths === allTrends.length;
-  const periodLabelText =
-    periodMonths === 0
-      ? null
-      : isFullPeriod && periodMonths > 12
-        ? `all ${periodMonths} months`
-        : periodMonths === 1
-          ? 'last month'
-          : `last ${periodMonths} months`;
-  const xAxisTickInterval: number | 'preserveEnd' =
-    periodMonths > 12 ? Math.max(1, Math.ceil(periodMonths / 8) - 1) : 'preserveEnd';
-
-  const periodSalesUnits = useMemo(
-    () => periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0),
-    [periodTrends],
+  // --- Summary strip metrics (6-month window from API monthly_trends) ---
+  const recentWindow = useMemo(() => allTrends.slice(-6), [allTrends]);
+  const recentWindowMonths = recentWindow.length;
+  const recentSalesValue = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.sales_value || 0), 0),
+    [recentWindow],
   );
-  const periodPurchaseUnits = useMemo(
-    () => periodTrends.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
-    [periodTrends],
+  const recentSalesUnits = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.sales_quantity || 0), 0),
+    [recentWindow],
+  );
+  const recentPurchaseValue = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.purchase_value || 0), 0),
+    [recentWindow],
+  );
+  const recentPurchaseUnits = useMemo(
+    () => recentWindow.reduce((s, m) => s + (m.purchase_quantity || 0), 0),
+    [recentWindow],
   );
 
   // --- 1. Demand forecast (actuals cover ALL products; forecast covers only forecasted SKUs, so kept separate) ---
@@ -614,25 +580,24 @@ export const InsightsPage: React.FC = () => {
     if (periodTrends.length > 0) {
       const totalUnits = periodTrends.reduce((s, m) => s + (m.sales_quantity || 0), 0);
       const avgUnits = Math.round(totalUnits / periodTrends.length);
-      const windowTag = periodLabelText ? ` (${periodLabelText})` : '';
       if (periodTrends.length === allTrends.length) {
         const sellingCount = summary?.active_products ?? 0;
-        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products${windowTag}`;
+        return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo across ${sellingCount.toLocaleString('en-IN')} products with sales`;
       }
       if (periodTrends.length === 1) {
         const sellingCount = periodTrends[0].active_products ?? 0;
-        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products${windowTag}`;
+        return `Actual sales totaled ${avgUnits.toLocaleString('en-IN')} units across ${sellingCount.toLocaleString('en-IN')} products with sales`;
       }
       const avgSelling = Math.round(
         periodTrends.reduce((s, m) => s + (m.active_products || 0), 0) / periodTrends.length,
       );
-      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)${windowTag}`;
+      return `Actual sales averaged ${avgUnits.toLocaleString('en-IN')} units/mo (avg ${avgSelling.toLocaleString('en-IN')} selling products/mo)`;
     }
     if (hasForecast && typeof forecastQtyRaw === 'number') {
       return `Forecast: ${Math.round(forecastQtyRaw).toLocaleString('en-IN')} units for ${forecastLabel}`;
     }
     return 'No demand data available yet';
-  }, [periodTrends, allTrends.length, periodLabelText, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
+  }, [periodTrends, allTrends.length, summary?.active_products, hasForecast, forecastQtyRaw, forecastLabel]);
 
   // --- 2. Sales vs Purchases ---
   const salesPurchaseData = useMemo(() => {
@@ -660,8 +625,7 @@ export const InsightsPage: React.FC = () => {
     const salesTotal = periodTrends.reduce((s, m) => s + (m.sales_value || 0), 0);
     const purchTotal = periodTrends.reduce((s, m) => s + (m.purchase_value || 0), 0);
     const maxTotal = Math.max(salesTotal, purchTotal);
-    const monthsText =
-      periodLabelText ?? `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
+    const monthsText = `${periodTrends.length} month${periodTrends.length === 1 ? '' : 's'}`;
     if (maxTotal <= 0) {
       return `No sales or purchase value recorded (${monthsText})`;
     }
@@ -674,19 +638,19 @@ export const InsightsPage: React.FC = () => {
       return `Sales exceeded purchases by ${formatWholeINR(diff)} (${monthsText})`;
     }
     return `Purchases exceeded sales by ${formatWholeINR(Math.abs(diff))} (${monthsText})`;
-  }, [periodTrends, periodLabelText]);
+  }, [periodTrends]);
 
   // --- 3. Top 10 products ---
   const top10Products = useMemo(() => {
     const source =
       analytics?.highlights?.top_selling_by_value && analytics.highlights.top_selling_by_value.length > 0
         ? analytics.highlights.top_selling_by_value
-        : productsFallback;
+        : topFallbackProducts;
     return [...source]
       .filter((p) => (p.sales_value || 0) > 0)
       .sort((a, b) => (b.sales_value || 0) - (a.sales_value || 0))
       .slice(0, 10);
-  }, [analytics?.highlights?.top_selling_by_value, productsFallback]);
+  }, [analytics?.highlights?.top_selling_by_value, topFallbackProducts]);
 
   const visibleTopProducts = useMemo(
     () => (showAllTop ? top10Products : top10Products.slice(0, 5)),
@@ -711,12 +675,12 @@ export const InsightsPage: React.FC = () => {
     return `${label} generated ${formatWholeINR(topSum)}`;
   }, [top10Products, summary?.total_sales_value]);
 
-  // --- 4. Stuck stock: positive stock value by days since last sale (mutually exclusive buckets) ---
+  // --- 4. Stuck stock: positive stock value by days since last sale (mutually exclusive buckets from server) ---
   const stockAsOfDate =
-    riskSummary?.as_of_date || summary?.stock_snapshot_date || summary?.sales_end_date || null;
+    stockAgeingResp?.snapshot_date || riskSummary?.as_of_date || summary?.stock_snapshot_date || null;
 
   const stockAging = useMemo(() => {
-    const buckets: StockAgingBucket[] = [
+    const defaultBuckets: StockAgingBucket[] = [
       {
         key: 'd0_30',
         label: '0-30 days',
@@ -755,9 +719,14 @@ export const InsightsPage: React.FC = () => {
       },
     ];
 
-    if (!stockAsOfDate || productsFallback.length === 0 || productsTruncated || productsLoadFailed) {
+    if (
+      !stockAgeingResp ||
+      !stockAgeingResp.has_analysis ||
+      !stockAgeingResp.has_stock_snapshot ||
+      stockAgeingFailed
+    ) {
       return {
-        buckets,
+        buckets: defaultBuckets,
         totalProducts: 0,
         totalMissingValue: 0,
         unknownAgeCount: 0,
@@ -765,63 +734,36 @@ export const InsightsPage: React.FC = () => {
       };
     }
 
-    const historyDays = summary?.sales_start_date
-      ? diffUtcDays(stockAsOfDate, summary.sales_start_date)
-      : null;
-    let totalProducts = 0;
-    let totalMissingValue = 0;
-    let unknownAgeCount = 0;
+    const colorByKey: Record<StockAgingBucket['key'], string> = {
+      d0_30: PURCHASE_GREY,
+      d31_60: PURCHASE_GREY,
+      d61_90: EXCESS_AMBER,
+      d90_plus: DEAD_RED,
+    };
 
-    for (const p of productsFallback) {
-      // Ignore zero, negative, or missing stock
-      if (typeof p.current_stock !== 'number' || !Number.isFinite(p.current_stock) || p.current_stock <= 0) {
-        continue;
-      }
-
-      let bucketIdx: number | null = null;
-      let isNeverSold = false;
-      if (p.last_sale_date) {
-        const rawDays = diffUtcDays(stockAsOfDate, p.last_sale_date);
-        if (rawDays !== null) {
-          const days = Math.max(0, rawDays);
-          if (days <= 30) bucketIdx = 0;
-          else if (days <= 60) bucketIdx = 1;
-          else if (days <= 90) bucketIdx = 2;
-          else bucketIdx = 3;
-        }
-      } else if (historyDays !== null && historyDays > 90) {
-        bucketIdx = 3;
-        isNeverSold = true;
-      }
-
-      if (bucketIdx === null) {
-        unknownAgeCount += 1;
-        continue;
-      }
-
-      const bucket = buckets[bucketIdx];
-      bucket.count += 1;
-      totalProducts += 1;
-      if (isNeverSold) {
-        bucket.neverSoldCount += 1;
-      }
-
-      if (typeof p.stock_value === 'number' && Number.isFinite(p.stock_value)) {
-        bucket.value += Math.max(0, p.stock_value);
-      } else {
-        bucket.missingValueCount += 1;
-        totalMissingValue += 1;
-      }
-    }
+    const byKey = new Map(stockAgeingResp.buckets.map((b) => [b.key, b]));
+    const buckets: StockAgingBucket[] = defaultBuckets.map((def) => {
+      const srv = byKey.get(def.key);
+      if (!srv) return def;
+      return {
+        key: def.key,
+        label: srv.label || def.label,
+        value: srv.stock_value ?? 0,
+        count: srv.product_count ?? 0,
+        missingValueCount: srv.missing_value_count ?? 0,
+        neverSoldCount: srv.never_sold_count ?? 0,
+        color: colorByKey[def.key],
+      };
+    });
 
     return {
       buckets,
-      totalProducts,
-      totalMissingValue,
-      unknownAgeCount,
-      hasAnyValue: buckets.some((b) => b.value > 0),
+      totalProducts: stockAgeingResp.total_products ?? 0,
+      totalMissingValue: stockAgeingResp.total_missing_value ?? 0,
+      unknownAgeCount: 0,
+      hasAnyValue: Boolean(stockAgeingResp.has_any_value ?? buckets.some((b) => b.value > 0)),
     };
-  }, [stockAsOfDate, productsFallback, productsTruncated, productsLoadFailed, summary?.sales_start_date]);
+  }, [stockAgeingResp, stockAgeingFailed]);
 
   const stuckStockData = stockAging.buckets;
   const hasAnyStuckStock = stockAging.totalProducts > 0;
@@ -829,14 +771,14 @@ export const InsightsPage: React.FC = () => {
   const bucket90Plus = stuckStockData[3];
 
   const stuckStockFinding = useMemo(() => {
-    if (!stockAsOfDate || productsFallback.length === 0) {
+    if (stockAgeingFailed) {
+      return 'Unable to load stock aging summary';
+    }
+    if (!stockAsOfDate || !stockAgeingResp?.has_stock_snapshot) {
       return 'No stock aging data available yet';
     }
-    if (productsTruncated || productsLoadFailed) {
-      return 'Unable to load all products for stock aging';
-    }
     if (!hasAnyStuckStock) {
-      return 'No positive stock with sale-date history found';
+      return 'No positive stock to age';
     }
     if (bucket90Plus.value > 0) {
       return `${formatWholeINR(bucket90Plus.value)} has not sold for 90+ days`;
@@ -845,14 +787,7 @@ export const InsightsPage: React.FC = () => {
       return `${bucket90Plus.count.toLocaleString('en-IN')} products haven't sold for 90+ days (value missing)`;
     }
     return 'No stock older than 90 days without a sale';
-  }, [
-    stockAsOfDate,
-    productsFallback.length,
-    productsTruncated,
-    productsLoadFailed,
-    hasAnyStuckStock,
-    bucket90Plus,
-  ]);
+  }, [stockAsOfDate, stockAgeingResp?.has_stock_snapshot, stockAgeingFailed, hasAnyStuckStock, bucket90Plus]);
 
   const renderStuckColumnLabel = useCallback(
     (props: PointLabelProps & { width?: string | number }) => {
@@ -980,9 +915,8 @@ export const InsightsPage: React.FC = () => {
         {[0, 1, 2, 3].map((i) => (
           <div
             key={i}
-            className={`bg-surface border border-line rounded-lg p-5 animate-pulse ${
-              i === 3 ? 'h-56' : 'h-72'
-            }`}
+            className={`bg-surface border border-line rounded-lg p-5 animate-pulse ${i === 3 ? 'h-56' : 'h-72'
+              }`}
           />
         ))}
       </section>
@@ -1133,39 +1067,31 @@ export const InsightsPage: React.FC = () => {
         aria-label="Insights summary metrics"
         className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodSalesTotal)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentSalesValue)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {periodMonths > 0
-              ? isFullPeriod && periodMonths > 12
-                ? `All ${periodMonths}M Sales`
-                : `${periodMonths}-month Sales`
-              : 'Sales'}
+            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Sales` : 'Recent Sales'}
           </span>
           <AnimatedNumber
-            value={periodSalesTotal}
+            value={recentSalesValue}
             format={(n) => formatCompactINR(n, '—')}
             className="font-mono text-kpi text-ink tabular-nums tracking-tight"
           />
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(periodSalesUnits, 'units')} sold
+            {formatQuantity(recentSalesUnits, 'units')} sold
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(periodPurchTotal)}>
+        <div className="px-5 py-4 flex flex-col gap-1" title={formatWholeINR(recentPurchaseValue)}>
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
-            {periodMonths > 0
-              ? isFullPeriod && periodMonths > 12
-                ? `All ${periodMonths}M Purchases`
-                : `${periodMonths}-month Purchases`
-              : 'Purchases'}
+            {recentWindowMonths > 0 ? `${recentWindowMonths}-month Purchases` : 'Recent Purchases'}
           </span>
           <AnimatedNumber
-            value={periodPurchTotal}
+            value={recentPurchaseValue}
             format={(n) => formatCompactINR(n, '—')}
             className="font-mono text-kpi text-ink tabular-nums tracking-tight"
           />
           <span className="font-body text-body-sm text-ink-muted tabular-nums">
-            {formatQuantity(periodPurchaseUnits, 'units')} received
+            {formatQuantity(recentPurchaseUnits, 'units')} received
           </span>
         </div>
 
@@ -1275,8 +1201,6 @@ export const InsightsPage: React.FC = () => {
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
-                  interval={xAxisTickInterval}
-                  minTickGap={20}
                   axisLine={{ stroke: '#CFCBC3' }}
                   tickLine={false}
                   tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'Public Sans, sans-serif' }}
@@ -1377,8 +1301,6 @@ export const InsightsPage: React.FC = () => {
                 <CartesianGrid vertical={false} stroke={GRID_LINE} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="axisLabel"
-                  interval={xAxisTickInterval}
-                  minTickGap={20}
                   axisLine={{ stroke: '#CFCBC3' }}
                   tickLine={false}
                   tick={{ fill: AXIS_INK, fontSize: 11.5, fontFamily: 'Public Sans, sans-serif' }}
@@ -1512,9 +1434,8 @@ export const InsightsPage: React.FC = () => {
                     </div>
                     <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                       <div
-                        className={`h-full rounded-[2px] ${
-                          index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
-                        } ${chartAnimActive ? 'animate-bar-x transition-opacity' : 'transition-opacity'}`}
+                        className={`h-full rounded-[2px] ${index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
+                          } ${chartAnimActive ? 'animate-bar-x transition-opacity' : 'transition-opacity'}`}
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
@@ -1566,7 +1487,14 @@ export const InsightsPage: React.FC = () => {
           )}
         </header>
 
-        {!stockAsOfDate || productsFallback.length === 0 ? (
+        {stockAgeingFailed ? (
+          <CardEmptyState
+            icon="warning"
+            title="Unable to load stock aging summary"
+            body="The stock ageing endpoint could not be reached. Refresh or try running analytics again."
+            heightClass="h-[220px]"
+          />
+        ) : !stockAsOfDate || !stockAgeingResp?.has_stock_snapshot ? (
           <CardEmptyState
             icon="inventory_2"
             title={risk ? 'No stock snapshot data available' : 'Stock analysis not run yet'}
@@ -1585,18 +1513,11 @@ export const InsightsPage: React.FC = () => {
               ) : undefined
             }
           />
-        ) : productsTruncated || productsLoadFailed ? (
-          <CardEmptyState
-            icon="warning"
-            title="Incomplete product data for stock aging"
-            body="The products API returned a capped or partial response (1,000 limit per movement class with no offset pagination), so aging totals are hidden instead of estimated."
-            heightClass="h-[220px]"
-          />
         ) : !hasAnyStuckStock ? (
           <CardEmptyState
             icon="check_circle"
             title="No positive stock to age"
-            body="Products with zero or negative stock are excluded. No positive-stock products have enough sale-date history yet."
+            body="Products with zero or negative stock are excluded."
             heightClass="h-[220px]"
           />
         ) : (

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date as date_type
+import math
 from typing import Any
 
 import numpy as np
@@ -426,4 +428,113 @@ def compute_business_analytics(loaded: LoadedBusinessData) -> dict[str, Any]:
                 p for p in product_items if 'MISSING_STOCK_INFO' in p['stock_flags']
             ][:25],
         },
+    }
+
+
+def compute_stock_ageing(report: dict[str, Any]) -> dict[str, Any]:
+    """
+    Bucket all positive-stock products by days since last sale relative to the
+    stock snapshot date (0-30, 31-60, 61-90, 90+). Never-sold positive-stock
+    products go into 90+. Evaluates the full product catalog without any 1,000 cap.
+    """
+    bucket_defs: list[tuple[str, str, int, int | None]] = [
+        ('d0_30', '0-30 days', 0, 30),
+        ('d31_60', '31-60 days', 31, 60),
+        ('d61_90', '61-90 days', 61, 90),
+        ('d90_plus', '90+ days', 91, None),
+    ]
+    buckets: list[dict[str, Any]] = [
+        {
+            'key': key,
+            'label': label,
+            'min_days': min_days,
+            'max_days': max_days,
+            'product_count': 0,
+            'stock_value': 0.0,
+            'missing_value_count': 0,
+            'never_sold_count': 0,
+        }
+        for key, label, min_days, max_days in bucket_defs
+    ]
+
+    summary = report.get('summary') or {}
+    snap_str = summary.get('stock_snapshot_date') or (report.get('inventory_summary') or {}).get('snapshot_date')
+    if not snap_str:
+        return {
+            'has_stock_snapshot': False,
+            'snapshot_date': None,
+            'total_products': 0,
+            'total_stock_value': 0.0,
+            'total_missing_value': 0,
+            'has_any_value': False,
+            'buckets': buckets,
+        }
+
+    ref_date = date_type.fromisoformat(str(snap_str)[:10])
+    total_products = 0
+    total_missing_value = 0
+    total_stock_value = 0.0
+
+    for prod in report.get('products') or []:
+        raw_qty = prod.get('current_stock')
+        if raw_qty is None:
+            continue
+        try:
+            qty = float(raw_qty)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(qty) or qty <= 0:
+            continue
+
+        last_sale_str = prod.get('last_sale_date')
+        is_never_sold = False
+        if last_sale_str:
+            last_sale_dt = date_type.fromisoformat(str(last_sale_str)[:10])
+            days = max(0, (ref_date - last_sale_dt).days)
+            if days <= 30:
+                idx = 0
+            elif days <= 60:
+                idx = 1
+            elif days <= 90:
+                idx = 2
+            else:
+                idx = 3
+        else:
+            idx = 3
+            is_never_sold = True
+
+        bucket = buckets[idx]
+        bucket['product_count'] += 1
+        total_products += 1
+        if is_never_sold:
+            bucket['never_sold_count'] += 1
+
+        raw_val = prod.get('stock_value')
+        if raw_val is None:
+            bucket['missing_value_count'] += 1
+            total_missing_value += 1
+        else:
+            try:
+                val = float(raw_val)
+            except (TypeError, ValueError):
+                val = float('nan')
+            if math.isfinite(val):
+                pos_val = max(0.0, val)
+                bucket['stock_value'] += pos_val
+                total_stock_value += pos_val
+            else:
+                bucket['missing_value_count'] += 1
+                total_missing_value += 1
+
+    for b in buckets:
+        b['stock_value'] = round(b['stock_value'], 2)
+
+    return {
+        'has_stock_snapshot': True,
+        'snapshot_date': ref_date.isoformat(),
+        'total_products': total_products,
+        'total_stock_value': round(total_stock_value, 2),
+        'total_missing_value': total_missing_value,
+        'has_any_value': any(b['stock_value'] > 0 for b in buckets),
+        'buckets': buckets,
     }
