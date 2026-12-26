@@ -378,7 +378,6 @@ export const UploadDataPage: React.FC = () => {
 
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
   const [files, setFiles] = useState<UploadedFileEntry[]>([]);
-  const [demoLoaded, setDemoLoaded] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -484,7 +483,6 @@ export const UploadDataPage: React.FC = () => {
         }
         return Array.from(byKey.values());
       });
-      setDemoLoaded(false);
     });
   };
 
@@ -509,13 +507,6 @@ export const UploadDataPage: React.FC = () => {
       ),
     );
     setUploadError(null);
-  };
-
-  const handleLoadDemo = () => {
-    setUploadError(null);
-    setProcessedSummaries([]);
-    setFiles(DEMO_FILES);
-    setDemoLoaded(true);
   };
 
   const handleDownloadTemplate = () => {
@@ -636,7 +627,7 @@ export const UploadDataPage: React.FC = () => {
       const firstFile = summaries[0]?.file_name || 'upload';
       recordBatchImported(
         `${firstFile.slice(0, 14)} · Just now`,
-        `Processed ${summaries.length} batch(es): ${totalInserted.toLocaleString('en-IN')} clean records saved to Neon`,
+        `Processed ${summaries.length} batch(es): ${totalInserted.toLocaleString('en-IN')} clean records saved`,
       );
       await refreshUploadBatches();
 
@@ -676,12 +667,12 @@ export const UploadDataPage: React.FC = () => {
         forecastNote = ' · Analytics can be run from Home or Insights.';
       }
 
-      showToast(`Saved ${totalInserted.toLocaleString('en-IN')} cleaned records to Neon PostgreSQL${forecastNote}`);
+      showToast(`Saved ${totalInserted.toLocaleString('en-IN')} cleaned records${forecastNote}`);
       setIsProcessingData(false);
       setCurrentStep(4);
     } catch (err) {
       setIsProcessingData(false);
-      setUploadError(err instanceof Error ? err.message : 'Failed to process batch into Neon PostgreSQL.');
+      setUploadError(err instanceof Error ? err.message : 'Failed to process batch.');
     }
   };
 
@@ -711,10 +702,8 @@ export const UploadDataPage: React.FC = () => {
 
   const handleNext = async () => {
     if (currentStep === 1) {
-      if (files.length === 0 && !demoLoaded) {
-        setUploadError(
-          'Please upload at least one Sales, Purchase, or Stock file first (or click "Load Demo Files" to inspect sample data).',
-        );
+      if (files.length === 0) {
+        setUploadError('Please upload at least one Sales, Purchase, or Stock file first.');
         return;
       }
       if (hasRealBackendFiles) {
@@ -725,7 +714,7 @@ export const UploadDataPage: React.FC = () => {
       return;
     }
     if (currentStep === 2) {
-      if (!demoLoaded && !files.some((f) => Boolean(f.preview))) {
+      if (!files.some((f) => Boolean(f.preview))) {
         setUploadError('No valid parsed preview is available yet. Please go back and upload valid files.');
         return;
       }
@@ -756,9 +745,7 @@ export const UploadDataPage: React.FC = () => {
       ? 'Back to Files'
       : currentStep === 3
         ? 'Back to Preview'
-        : currentStep === 4
-          ? 'Back to Confirm'
-          : 'Back';
+        : 'Back';
 
   const nextLabel =
     currentStep === 1
@@ -774,10 +761,10 @@ export const UploadDataPage: React.FC = () => {
   const previewData = PREVIEW_DATASETS[previewTab];
 
   const activeRealEntry = useMemo(() => {
-    if (!hasRealBackendFiles || demoLoaded) return null;
+    if (!hasRealBackendFiles) return null;
     const targetType = tabToDatasetType(previewTab);
     return files.find((f) => f.datasetType === targetType) || null;
-  }, [demoLoaded, files, hasRealBackendFiles, previewTab]);
+  }, [files, hasRealBackendFiles, previewTab]);
 
   const realStatsCards = useMemo(() => {
     const st = activeRealEntry?.preview?.stats;
@@ -895,10 +882,8 @@ export const UploadDataPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       void (async () => {
-                        if (step > 1 && files.length === 0 && !demoLoaded) {
-                          setUploadError(
-                            'Please upload at least one Sales, Purchase, or Stock file first (or click "Load Demo Files" to inspect sample data).',
-                          );
+                        if (step > 1 && files.length === 0) {
+                          setUploadError('Please upload at least one Sales, Purchase, or Stock file first.');
                           return;
                         }
                         if (step >= 2 && hasRealBackendFiles && files.some((f) => f.rawFile && !f.batch)) {
@@ -1038,7 +1023,7 @@ export const UploadDataPage: React.FC = () => {
                   </ul>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-line">
+                <div className="flex items-center justify-start gap-3 pt-3 border-t border-line">
                   <button
                     type="button"
                     onClick={handleDownloadTemplate}
@@ -1048,17 +1033,6 @@ export const UploadDataPage: React.FC = () => {
                       download
                     </span>
                     <span>Download CSV Template</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLoadDemo}
-                    className={`inline-flex items-center justify-center px-3 py-1.5 rounded-md border font-label text-label-sm transition-colors cursor-pointer ${
-                      demoLoaded
-                        ? 'border-accent/30 bg-accent-soft text-accent'
-                        : 'border-line bg-surface hover:bg-surface-muted text-ink'
-                    }`}
-                  >
-                    <span>{demoLoaded ? 'Demo Files Loaded ✓' : 'Load Demo Files'}</span>
                   </button>
                 </div>
               </aside>
@@ -1077,8 +1051,7 @@ export const UploadDataPage: React.FC = () => {
             <div className="border border-line rounded-lg bg-surface-muted px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               {files.length === 0 ? (
                 <span className="font-body text-body-sm text-ink-muted">
-                  No files added yet. Drop your Tally/CSV exports above or click{' '}
-                  <strong className="font-medium text-ink">Load Demo Files</strong> to preview cleaning.
+                  No files added yet. Drop your Excel or CSV files above.
                 </span>
               ) : (
                 <div className="w-full grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1122,19 +1095,17 @@ export const UploadDataPage: React.FC = () => {
                         >
                           {file.error ? 'error' : 'check_circle'}
                         </span>
-                        {!demoLoaded && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFile(file.id)}
-                            aria-label={`Remove ${file.name}`}
-                            title="Remove file"
-                            className="w-6 h-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-muted cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                              close
-                            </span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFile(file.id)}
+                          aria-label={`Remove ${file.name}`}
+                          title="Remove file"
+                          className="w-6 h-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-muted cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            close
+                          </span>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -1145,7 +1116,7 @@ export const UploadDataPage: React.FC = () => {
             {uploadBatches.length > 0 && (
               <div className="border border-line rounded-lg bg-surface px-4 py-3 flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-label text-label-sm text-ink">Recent Upload History (Neon PostgreSQL)</span>
+                  <span className="font-label text-label-sm text-ink">Recent Upload History</span>
                   <span className="font-mono text-mono-sm text-ink-muted">{uploadBatches.length} batches</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1373,7 +1344,7 @@ export const UploadDataPage: React.FC = () => {
                   </div>
                 )}
               </>
-            ) : !demoLoaded ? (
+            ) : (
               <div className="border border-line rounded-lg bg-surface-muted p-6 flex flex-col items-start gap-2">
                 <div className="flex items-center gap-2">
                   <span
@@ -1396,130 +1367,6 @@ export const UploadDataPage: React.FC = () => {
                     : 'Switch to another uploaded tab above, or go back to Step 1 to attach this file.'}
                 </p>
               </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-                  {/* Before Cleaning */}
-                  <div className="border border-line rounded-lg bg-surface flex flex-col overflow-hidden">
-                    <div className="px-4 py-3 bg-surface-muted border-b border-line flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-danger shrink-0" />
-                        <span className="font-label text-label-md text-ink">Before Cleaning (Raw Data)</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-sm bg-surface border border-line font-mono text-mono-sm text-ink-muted tabular-nums">
-                        {previewData.beforeCount}
-                      </span>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead className="border-b border-line bg-surface-muted">
-                          <tr className="font-label text-label-sm text-ink-muted">
-                            <th className="px-3 py-2">#</th>
-                            <th className="px-3 py-2">{previewData.headers[0]}</th>
-                            <th className="px-3 py-2">{previewData.headers[1]}</th>
-                            <th className="px-3 py-2">{previewData.headers[2]}</th>
-                            <th className="px-3 py-2 text-right">{previewData.headers[3]}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-line font-body text-label-sm">
-                          {previewData.rows.map((row) => (
-                            <tr key={`before-${row.idx}`}>
-                              <td className="px-3 py-2 font-mono text-ink-muted">{row.idx}</td>
-                              <td className="px-3 py-2 font-mono">
-                                {row.col1Dirty ? (
-                                  <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-mono">
-                                    {row.col1}
-                                  </span>
-                                ) : (
-                                  <span className="text-ink">{row.col1}</span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2">
-                                {row.col2Dirty ? (
-                                  <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">
-                                    {row.col2}
-                                  </span>
-                                ) : (
-                                  <span className="text-ink">{row.col2}</span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2">
-                                {row.col3Dirty ? (
-                                  <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger">
-                                    {row.col3}
-                                  </span>
-                                ) : (
-                                  <span className="text-ink-muted">{row.col3}</span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono tabular-nums text-ink">
-                                {row.col4}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* After Cleaning */}
-                  <div className="border border-line rounded-lg bg-surface flex flex-col overflow-hidden">
-                    <div className="px-4 py-3 bg-surface-muted border-b border-line flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-ok shrink-0" />
-                        <span className="font-label text-label-md text-ink">After Cleaning (Processed Data)</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-sm bg-accent-soft text-accent font-mono text-mono-sm tabular-nums">
-                        {previewData.afterCount}
-                      </span>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead className="border-b border-line bg-surface-muted">
-                          <tr className="font-label text-label-sm text-ink-muted">
-                            <th className="px-3 py-2">#</th>
-                            <th className="px-3 py-2">{previewData.headers[0]}</th>
-                            <th className="px-3 py-2">{previewData.headers[1]}</th>
-                            <th className="px-3 py-2">{previewData.headers[2]}</th>
-                            <th className="px-3 py-2 text-right">{previewData.headers[3]}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-line font-body text-label-sm">
-                          {previewData.rows.map((row) => (
-                            <tr key={`after-${row.idx}`}>
-                              <td className="px-3 py-2 font-mono text-ink-muted">{row.idx}</td>
-                              <td className="px-3 py-2 font-mono text-ink">{row.col1Clean}</td>
-                              <td className="px-3 py-2 text-ink font-medium">{row.col2Clean}</td>
-                              <td className="px-3 py-2 text-ink-muted">{row.col3Clean}</td>
-                              <td className="px-3 py-2 text-right font-mono text-accent font-semibold tabular-nums">
-                                {row.col4Clean}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Cleaning Summary Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  {[
-                    { count: '120', label: 'Duplicate rows removed' },
-                    { count: '35', label: 'Missing values filled' },
-                    { count: '28', label: 'Date formats corrected' },
-                    { count: '14', label: 'Product names standardized' },
-                    { count: '9', label: 'Categories standardized' },
-                  ].map((stat) => (
-                    <div key={stat.label} className="border border-line rounded-lg bg-surface-muted p-3.5">
-                      <div className="font-mono text-section-title text-ink font-semibold tabular-nums">
-                        {stat.count}
-                      </div>
-                      <div className="font-body text-label-sm text-ink-muted">{stat.label}</div>
-                    </div>
-                  ))}
-                </div>
-              </>
             )}
           </section>
         )}
@@ -1587,9 +1434,9 @@ export const UploadDataPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 {[
                   '1. Deduplicate & Clean',
-                  '2. Outlier Smoothing',
-                  '3. ML Demand Forecast',
-                  '4. Risk & EOQ Scoring',
+                  '2. Forecast',
+                  '3. Risk Analysis',
+                  '4. Reorder scoring',
                 ].map((stage) => (
                   <div
                     key={stage}
@@ -1616,16 +1463,16 @@ export const UploadDataPage: React.FC = () => {
             </div>
             <div className="max-w-[480px] flex flex-col gap-1.5">
               <h2 className="font-display text-page-title text-ink">
-                {completionStats.isBackend ? 'Cleaned Records Saved to Neon' : 'Forecast & Priorities Updated'}
+                {completionStats.isBackend ? 'Saved' : 'Forecast & Priorities Updated'}
               </h2>
               <p className="font-body text-body-md text-ink-muted text-pretty">
                 {completionStats.isBackend
-                  ? `${completionStats.totalInserted} clean records for ${company.name} have been validated and persisted across ${completionStats.skuCount} products.`
+                  ? `${completionStats.totalInserted} clean records for ${company.name} have been validated and saved.`
                   : `Oct 2026 records for ${company.name} have been cleaned, mapped, and scored across all ${completionStats.skuCount} active SKUs.`}
               </p>
             </div>
 
-            <div className="w-full max-w-[640px] grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
+            <div className="w-full max-w-[540px] grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
               <div className="border border-line rounded-lg bg-surface-muted p-3.5">
                 <div className="font-mono text-section-title text-ink font-semibold tabular-nums">
                   {completionStats.salesRows}
@@ -1639,19 +1486,15 @@ export const UploadDataPage: React.FC = () => {
                 <div className="font-body text-label-sm text-ink-muted">Purchase rows</div>
               </div>
               <div className="border border-line rounded-lg bg-surface-muted p-3.5">
-                <div className="font-mono text-section-title text-danger font-semibold tabular-nums">
+                <div
+                  className={`font-mono text-section-title font-semibold tabular-nums ${
+                    completionStats.isBackend ? 'text-ink' : 'text-danger'
+                  }`}
+                >
                   {completionStats.isBackend ? completionStats.stockRows : completionStats.atRisk}
                 </div>
                 <div className="font-body text-label-sm text-ink-muted">
                   {completionStats.isBackend ? 'Stock rows' : 'At-risk SKUs flagged'}
-                </div>
-              </div>
-              <div className="border border-line rounded-lg bg-surface-muted p-3.5">
-                <div className="font-mono text-section-title text-accent font-semibold tabular-nums">
-                  {completionStats.reorderValue}
-                </div>
-                <div className="font-body text-label-sm text-ink-muted">
-                  {completionStats.isBackend ? 'Products matched/created' : 'Suggested reorders'}
                 </div>
               </div>
             </div>
@@ -1685,17 +1528,23 @@ export const UploadDataPage: React.FC = () => {
         )}
 
         {/* Footer Actions */}
-        <footer className="px-6 py-4 border-t border-line bg-surface-muted flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('home')}
-            className="btn-tactile inline-flex items-center justify-center px-4 py-2 rounded-md border border-line bg-surface hover:bg-canvas font-label text-label-md text-ink cursor-pointer"
-          >
-            <span>Cancel</span>
-          </button>
+        <footer
+          className={`px-6 py-4 border-t border-line bg-surface-muted flex items-center ${
+            currentStep === 4 ? 'justify-end' : 'justify-between'
+          } gap-3`}
+        >
+          {currentStep !== 4 && (
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className="btn-tactile inline-flex items-center justify-center px-4 py-2 rounded-md border border-line bg-surface hover:bg-canvas font-label text-label-md text-ink cursor-pointer"
+            >
+              <span>Cancel</span>
+            </button>
+          )}
 
           <div className="flex items-center gap-2.5">
-            {currentStep > 1 && (
+            {currentStep > 1 && currentStep !== 4 && (
               <button
                 type="button"
                 onClick={handleBack}
@@ -1726,7 +1575,7 @@ export const UploadDataPage: React.FC = () => {
             ? `${activeFiles.length} ledger files · ${company.name}`
             : activeFiles[0]?.name || 'inventory_ledger.csv'
         }
-        subtitle={`Cleaning records, smoothing outliers, and recalculating forecasts for ${company.name}.`}
+        subtitle={`Cleaning records and recalculating forecasts for ${company.name}.`}
         durationMs={hasRealBackendFiles ? null : 3500}
         onComplete={handleProcessingComplete}
       />

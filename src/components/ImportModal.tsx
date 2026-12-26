@@ -82,7 +82,7 @@ export const ImportModal: React.FC = () => {
         );
       } catch (err) {
         setIsSubmitting(false);
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to save uploaded records to Neon.');
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to save uploaded records.');
         return;
       } finally {
         setIsSubmitting(false);

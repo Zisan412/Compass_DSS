@@ -802,6 +802,7 @@ export const HomePage: React.FC = () => {
                           rx="2"
                           fill="#0F766E"
                           opacity={hoveredTrendIdx === null || isHovered ? 1 : 0.72}
+                          className="animate-bar-y"
                         />
                       )}
                       {g.purchH > 0 && (
@@ -813,6 +814,7 @@ export const HomePage: React.FC = () => {
                           rx="2"
                           fill="#9CA3AF"
                           opacity={hoveredTrendIdx === null || isHovered ? 0.92 : 0.6}
+                          className="animate-bar-y"
                         />
                       )}
                       <text
@@ -946,7 +948,7 @@ export const HomePage: React.FC = () => {
                     </div>
                     <div className="w-full h-2.5 rounded-[2px] bg-rail overflow-hidden">
                       <div
-                        className={`h-full rounded-[2px] transition-opacity ${
+                        className={`animate-bar-x h-full rounded-[2px] transition-opacity ${
                           index === 0 ? 'bg-accent' : 'bg-accent/75 group-hover:bg-accent'
                         }`}
                         style={{ width: `${widthPct}%` }}
@@ -1089,7 +1091,7 @@ export const HomePage: React.FC = () => {
                             }
                           >
                             {days !== null && barPct > 0 && (
-                              <div className={`h-full rounded-[2px] ${barColor}`} style={{ width: `${barPct}%` }} />
+                              <div className={`animate-bar-x h-full rounded-[2px] ${barColor}`} style={{ width: `${barPct}%` }} />
                             )}
                             {leadMarkerPct !== null && (
                               <div
@@ -1228,50 +1230,66 @@ export const HomePage: React.FC = () => {
                   role="img"
                   aria-label="Product movement breakdown donut chart"
                 >
-                  <circle cx="70" cy="70" r={donutRadius} fill="none" stroke="#F2F0EC" strokeWidth="18" />
-                  {movementArcs.map((arc) =>
-                    arc.len > 0 ? (
+                  <defs>
+                    <mask id="home-donut-draw-mask">
                       <circle
-                        key={arc.key}
                         cx="70"
                         cy="70"
                         r={donutRadius}
                         fill="none"
-                        stroke={arc.color}
-                        strokeWidth={hoveredMovementKey === arc.key ? 20 : 18}
-                        strokeDasharray={`${arc.len} ${donutCircumference}`}
-                        strokeDashoffset={arc.offset}
-                        opacity={hoveredMovementKey === null || hoveredMovementKey === arc.key ? 1 : 0.45}
-                        className="transition-all duration-150 cursor-pointer"
-                        onMouseEnter={(e) => {
-                          setHoveredMovementKey(arc.key);
-                          setChartTooltip({
-                            title: arc.label,
-                            subtitle: `${arc.sharePct.toFixed(1)}% of products`,
-                            x: e.clientX,
-                            y: e.clientY,
-                            rows: [
-                              {
-                                label: 'Products',
-                                value: arc.count.toLocaleString('en-IN'),
-                                dotColor: arc.color,
-                                highlight: true,
-                              },
-                            ],
-                          });
-                        }}
-                        onMouseMove={(e) => {
-                          setChartTooltip((prev) =>
-                            prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
-                          );
-                        }}
-                        onMouseLeave={() => {
-                          setHoveredMovementKey(null);
-                          setChartTooltip(null);
-                        }}
+                        stroke="#FFFFFF"
+                        strokeWidth="22"
+                        pathLength={1}
+                        className="animate-draw-line-fast"
                       />
-                    ) : null,
-                  )}
+                    </mask>
+                  </defs>
+                  <circle cx="70" cy="70" r={donutRadius} fill="none" stroke="#F2F0EC" strokeWidth="18" />
+                  <g mask="url(#home-donut-draw-mask)">
+                    {movementArcs.map((arc) =>
+                      arc.len > 0 ? (
+                        <circle
+                          key={arc.key}
+                          cx="70"
+                          cy="70"
+                          r={donutRadius}
+                          fill="none"
+                          stroke={arc.color}
+                          strokeWidth={hoveredMovementKey === arc.key ? 20 : 18}
+                          strokeDasharray={`${arc.len} ${donutCircumference}`}
+                          strokeDashoffset={arc.offset}
+                          opacity={hoveredMovementKey === null || hoveredMovementKey === arc.key ? 1 : 0.45}
+                          className="transition-all duration-150 cursor-pointer"
+                          onMouseEnter={(e) => {
+                            setHoveredMovementKey(arc.key);
+                            setChartTooltip({
+                              title: arc.label,
+                              subtitle: `${arc.sharePct.toFixed(1)}% of products`,
+                              x: e.clientX,
+                              y: e.clientY,
+                              rows: [
+                                {
+                                  label: 'Products',
+                                  value: arc.count.toLocaleString('en-IN'),
+                                  dotColor: arc.color,
+                                  highlight: true,
+                                },
+                              ],
+                            });
+                          }}
+                          onMouseMove={(e) => {
+                            setChartTooltip((prev) =>
+                              prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                            );
+                          }}
+                          onMouseLeave={() => {
+                            setHoveredMovementKey(null);
+                            setChartTooltip(null);
+                          }}
+                        />
+                      ) : null,
+                    )}
+                  </g>
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                   <span className="font-mono text-section-title font-semibold text-ink tabular-nums leading-tight">
