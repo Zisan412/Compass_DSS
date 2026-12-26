@@ -203,8 +203,17 @@ function copyTextFallback(text: string): boolean {
   }
 }
 
-function getInitialTabFromStorage(): RecWorkspaceTab {
+function getTabFromUrlOrStorage(): RecWorkspaceTab {
   try {
+    const hash = window.location.hash;
+    const query = hash.includes('?') ? hash.split('?')[1] : '';
+    const tabParam = new URLSearchParams(query).get('tab');
+    if (tabParam === 'excess' || tabParam === 'slow' || tabParam === 'dead' || tabParam === 'excess_slow') {
+      return 'excess_slow';
+    }
+    if (tabParam === 'check_stock') return 'check_stock';
+    if (tabParam === 'to_order') return 'to_order';
+
     const saved = window.sessionStorage.getItem('compass_rec_initial_tab');
     if (saved === 'excess' || saved === 'slow' || saved === 'dead' || saved === 'excess_slow') {
       return 'excess_slow';
@@ -214,6 +223,19 @@ function getInitialTabFromStorage(): RecWorkspaceTab {
     // Ignore storage access errors
   }
   return 'to_order';
+}
+
+function getProductIdFromUrl(): number | null {
+  try {
+    const hash = window.location.hash;
+    const query = hash.includes('?') ? hash.split('?')[1] : '';
+    const raw = new URLSearchParams(query).get('product');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export const RecommendationsPage: React.FC = () => {
@@ -240,12 +262,12 @@ export const RecommendationsPage: React.FC = () => {
   const [runningWorkflow, setRunningWorkflow] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<RecWorkspaceTab>(getInitialTabFromStorage);
+  const [activeTab, setActiveTab] = useState<RecWorkspaceTab>(getTabFromUrlOrStorage);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All Categories');
   const [supplierFilter, setSupplierFilter] = useState('All Suppliers');
   const [excessSlowFilter, setExcessSlowFilter] = useState<ExcessSlowChip>('all');
-  const [sortBy, setSortBy] = useState<SortKey>(() => getDefaultSortForTab(getInitialTabFromStorage()));
+  const [sortBy, setSortBy] = useState<SortKey>(() => getDefaultSortForTab(getTabFromUrlOrStorage()));
   const [currentPage, setCurrentPage] = useState(1);
 
   // To Order rows are ticked by default; track only unticked product IDs
@@ -258,6 +280,7 @@ export const RecommendationsPage: React.FC = () => {
   const [drawerRiskDetail, setDrawerRiskDetail] = useState<ProductRiskDetailResponse | null>(null);
   const [drawerReorderDetail, setDrawerReorderDetail] = useState<ProductReorderDetailResponse | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const autoOpenedProductRef = useRef<number | null>(null);
 
   const handleTabChange = useCallback((nextTab: RecWorkspaceTab) => {
     setActiveTab(nextTab);
@@ -272,6 +295,14 @@ export const RecommendationsPage: React.FC = () => {
     } catch {
       // Ignore storage access errors
     }
+    const onHashChange = () => {
+      const nextTab = getTabFromUrlOrStorage();
+      setActiveTab(nextTab);
+      setSortBy(getDefaultSortForTab(nextTab));
+      autoOpenedProductRef.current = null;
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   const hasProcessedBatches = useMemo(
@@ -1212,6 +1243,15 @@ export const RecommendationsPage: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [drawerProductId, closeDrawer]);
+
+  useEffect(() => {
+    const targetProductId = getProductIdFromUrl();
+    if (!targetProductId || autoOpenedProductRef.current === targetProductId) return;
+    const match = unifiedRows.find((r) => r.productId === targetProductId);
+    if (!match) return;
+    autoOpenedProductRef.current = targetProductId;
+    void openDrawer(match);
+  }, [unifiedRows, openDrawer]);
 
   const drawerRow = useMemo(
     () => (drawerProductId !== null ? unifiedRows.find((r) => r.productId === drawerProductId) ?? null : null),

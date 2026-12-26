@@ -469,7 +469,7 @@ export const HomePage: React.FC = () => {
   const movementSegments = [
     { key: 'fast', label: 'Fast', count: mov.FAST_MOVING, color: '#0F766E' },
     { key: 'medium', label: 'Medium', count: mov.MEDIUM_MOVING, color: '#2DD4BF' },
-    { key: 'slow', label: 'Slow', count: mov.SLOW_MOVING, color: '#B45309' },
+    { key: 'slow', label: 'Low sales', count: mov.SLOW_MOVING, color: '#B45309' },
     { key: 'none', label: 'No sales', count: mov.NON_MOVING, color: '#9CA3AF' },
   ];
   const movementTotal = movementSegments.reduce((sum, seg) => sum + seg.count, 0);
@@ -668,9 +668,21 @@ export const HomePage: React.FC = () => {
       {/* 2. 4 KPI Cards */}
       <section
         aria-label="Key business metrics"
-        className="bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
+        className="animate-stagger-1 bg-surface border border-line rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line overflow-hidden"
       >
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(periodSalesValue, '—')}>
+        <div
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate('insights')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('insights');
+            }
+          }}
+          className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
+          title={formatExactINR(periodSalesValue, '—')}
+        >
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             {periodShortLabel ? `Total Sales (${periodShortLabel})` : 'Total Sales'}
           </span>
@@ -696,7 +708,19 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(periodPurchaseValue, '—')}>
+        <div
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate('insights')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('insights');
+            }
+          }}
+          className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
+          title={formatExactINR(periodPurchaseValue, '—')}
+        >
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             {periodShortLabel ? `Total Purchases (${periodShortLabel})` : 'Total Purchases'}
           </span>
@@ -712,7 +736,19 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1" title={formatExactINR(summary.total_stock_value, '—')}>
+        <div
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate('insights', 'section=stuck-stock')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('insights', 'section=stuck-stock');
+            }
+          }}
+          className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
+          title={formatExactINR(summary.total_stock_value, '—')}
+        >
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Current Stock Value</span>
           <div className="flex items-baseline justify-between gap-2">
             <AnimatedNumber
@@ -726,7 +762,18 @@ export const HomePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-1">
+        <div
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate('recommendations', 'tab=to_order')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('recommendations', 'tab=to_order');
+            }
+          }}
+          className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
+        >
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">
             Products Requiring Attention
           </span>
@@ -740,7 +787,7 @@ export const HomePage: React.FC = () => {
               <span className="font-mono text-kpi text-ink-subtle tabular-nums">—</span>
             )}
             {criticalCount !== null && criticalCount > 0 && (
-              <span className="font-label text-label-sm text-danger tabular-nums whitespace-nowrap">
+              <span className="animate-critical-pulse font-label text-label-sm text-danger tabular-nums whitespace-nowrap">
                 {criticalCount.toLocaleString('en-IN')} critical
               </span>
             )}
@@ -752,7 +799,18 @@ export const HomePage: React.FC = () => {
       {/* 3. Two Charts Side by Side: Grouped Bars (wider) + Top 5 Selling Horizontal Bars */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Wider Left Chart: Monthly Sales vs Purchases Grouped Bars */}
-        <section className="lg:col-span-8 bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+        <section
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate('insights')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('insights');
+            }
+          }}
+          className="animate-stagger-2 lg:col-span-8 bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0 cursor-pointer hover:border-line-strong transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+        >
           <header className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex flex-col gap-0.5 min-w-0">
               <div className="flex flex-wrap items-baseline gap-2.5">
@@ -789,7 +847,9 @@ export const HomePage: React.FC = () => {
                 <div
                   role="group"
                   aria-label="Chart time period"
-                  className="inline-flex items-center rounded-md border border-line bg-surface-muted p-0.5"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="inline-flex items-center rounded-md border border-line bg-surface-muted p-0.5 cursor-default"
                 >
                   {periodOptions.map((opt) => {
                     const active = chartPeriod === opt.value;
@@ -798,7 +858,8 @@ export const HomePage: React.FC = () => {
                         key={opt.value}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setHoveredTrendIdx(null);
                           setChartTooltip(null);
                           setChartPeriod(opt.value);
@@ -1090,7 +1151,7 @@ export const HomePage: React.FC = () => {
         </section>
 
         {/* Right Chart: Top 5 Selling Products (Horizontal Bars) */}
-        <section className="lg:col-span-4 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
+        <section className="animate-stagger-2 lg:col-span-4 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
           <header className="flex items-start justify-between gap-2">
             <div className="flex flex-col gap-0.5 min-w-0">
               <h2 className="font-display text-section-title text-ink whitespace-nowrap">
@@ -1174,7 +1235,7 @@ export const HomePage: React.FC = () => {
       </div>
 
       {/* 4. Urgent Top 5 — Stock Runway Table (Full Width, current_stock >= 0 only, sorted by days of cover) */}
-      <section className="w-full bg-surface border border-line rounded-lg overflow-hidden flex flex-col">
+      <section className="animate-stagger-3 w-full bg-surface border border-line rounded-lg overflow-hidden flex flex-col">
         <header className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
           <div className="flex flex-col gap-0.5 min-w-0">
             <h2 className="font-display text-section-title text-ink whitespace-nowrap">
@@ -1188,7 +1249,7 @@ export const HomePage: React.FC = () => {
           {totalReorderCount > 0 && (
             <button
               type="button"
-              onClick={() => navigate('recommendations')}
+              onClick={() => navigate('recommendations', 'tab=to_order')}
               className="font-label text-label-md text-ink hover:text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>View all {totalReorderCount.toLocaleString('en-IN')}</span>
@@ -1282,7 +1343,19 @@ export const HomePage: React.FC = () => {
                           : 'text-ink-muted';
 
                   return (
-                    <tr key={row.productId} className="hover:bg-surface-muted transition-colors">
+                    <tr
+                      key={row.productId}
+                      role="link"
+                      tabIndex={0}
+                      onClick={() => navigate('recommendations', `tab=to_order&product=${row.productId}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          navigate('recommendations', `tab=to_order&product=${row.productId}`);
+                        }
+                      }}
+                      className="hover:bg-surface-muted transition-colors cursor-pointer focus:outline-none focus-visible:bg-surface-muted"
+                    >
                       <td className="px-5 py-3">
                         <div className="font-label text-label-md text-ink" title={row.productName}>
                           {row.productName}
@@ -1320,7 +1393,13 @@ export const HomePage: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={`font-label text-label-sm ${textColor}`}>{row.statusLabel}</span>
+                        <span
+                          className={`font-label text-label-sm ${textColor} ${
+                            row.statusLabel === 'Critical' ? 'animate-critical-pulse' : ''
+                          }`}
+                        >
+                          {row.statusLabel}
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-mono-sm text-ink font-medium tabular-nums whitespace-nowrap">
                         {row.orderQty.toLocaleString('en-IN')}
@@ -1348,7 +1427,7 @@ export const HomePage: React.FC = () => {
       {/* 5. Next Recommended Action & Product Movement Donut Side by Side (Equal Height) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Next Recommended Action */}
-        <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-5">
+        <section className="animate-stagger-4 h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-5">
           <div className="flex flex-col gap-1.5">
             <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
             <h2 className="font-display text-section-title text-ink whitespace-nowrap">
@@ -1379,7 +1458,7 @@ export const HomePage: React.FC = () => {
             {negativeStockCount > 0 && (
               <button
                 type="button"
-                onClick={() => navigate('recommendations')}
+                onClick={() => navigate('recommendations', 'tab=check_stock')}
                 className="self-start pt-1 font-body text-[12px] text-ink-muted hover:text-ink hover:underline transition-colors cursor-pointer"
               >
                 {negativeStockCount.toLocaleString('en-IN')} stock entries need checking
@@ -1391,7 +1470,7 @@ export const HomePage: React.FC = () => {
             {reorder ? (
               <button
                 type="button"
-                onClick={() => navigate('recommendations')}
+                onClick={() => navigate('recommendations', 'tab=to_order')}
                 className="btn-tactile flex-1 inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
               >
                 <span
@@ -1428,7 +1507,7 @@ export const HomePage: React.FC = () => {
         </section>
 
         {/* Product Movement Donut */}
-        <section className="h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
+        <section className="animate-stagger-4 h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="font-display text-section-title text-ink whitespace-nowrap">Product Movement</h2>
             <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">Sales velocity</span>
@@ -1482,7 +1561,7 @@ export const HomePage: React.FC = () => {
                           strokeDasharray={`${arc.len} ${donutCircumference}`}
                           strokeDashoffset={arc.offset}
                           opacity={hoveredMovementKey === null || hoveredMovementKey === arc.key ? 1 : 0.45}
-                          className="transition-all duration-150 cursor-pointer"
+                          className="transition-all duration-150 cursor-default"
                           onMouseEnter={(e) => {
                             setHoveredMovementKey(arc.key);
                             setChartTooltip({

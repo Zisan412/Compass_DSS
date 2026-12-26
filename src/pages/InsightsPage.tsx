@@ -359,6 +359,7 @@ export const InsightsPage: React.FC = () => {
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
   const animTimerRef = useRef<number | null>(null);
+  const handledScrollHashRef = useRef<string | null>(null);
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
@@ -933,6 +934,25 @@ export const InsightsPage: React.FC = () => {
     },
     [chartAnimActive, hoveredStuckIdx],
   );
+  useEffect(() => {
+    if (!analytics?.has_analysis || loading) return;
+    const hash = window.location.hash;
+    const query = hash.includes('?') ? hash.split('?')[1] : '';
+    const section = new URLSearchParams(query).get('section');
+    if (section !== 'stuck-stock' || handledScrollHashRef.current === hash) return;
+    handledScrollHashRef.current = hash;
+    const frame = window.requestAnimationFrame(() => {
+      const el = document.getElementById('stuck-stock');
+      if (el) {
+        el.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [analytics?.has_analysis, loading, prefersReducedMotion]);
+
   const updatedLabel = formatShortDate(analytics?.completed_at || analytics?.created_at);
   const dateRangeLabel =
     summary?.sales_start_date && summary?.sales_end_date
@@ -1538,7 +1558,10 @@ export const InsightsPage: React.FC = () => {
       </section>
 
       {/* 4. Stuck stock (220px column chart: positive stock value by days since last sale) */}
-      <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
+      <section
+        id="stuck-stock"
+        className="scroll-mt-6 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0"
+      >
         <header className="flex flex-col gap-0.5 min-w-0">
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Stuck stock</span>
           <h2

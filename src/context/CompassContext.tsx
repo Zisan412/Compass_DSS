@@ -136,7 +136,7 @@ function mergeBackendBusiness(prev: CompanyProfile, remote: BackendBusiness | nu
 
 interface CompassContextValue {
   route: RouteId;
-  navigate: (to: RouteId) => void;
+  navigate: (to: RouteId, query?: string) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
   isAuthenticated: boolean;
@@ -270,9 +270,10 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
-  const navigate = useCallback((to: RouteId) => {
+  const navigate = useCallback((to: RouteId, query?: string) => {
     setRoute(to);
-    const targetHash = ROUTE_TO_HASH[to];
+    const baseHash = ROUTE_TO_HASH[to];
+    const targetHash = query ? `${baseHash}?${query.replace(/^\?/, '')}` : baseHash;
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }

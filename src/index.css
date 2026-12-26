@@ -285,6 +285,19 @@
   animation: compassBarRiseY 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes compassCriticalPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.animate-critical-pulse {
+  animation: compassCriticalPulse 2s ease-in-out infinite;
+}
+
 .animate-sync-pulse {
   animation: compassPulseRing 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
