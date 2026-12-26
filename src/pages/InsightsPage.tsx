@@ -338,6 +338,7 @@ export const InsightsPage: React.FC = () => {
     setImportModalOpen,
     showToast,
     navigate,
+    consumePendingScrollY,
   } = useCompass();
 
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -360,6 +361,20 @@ export const InsightsPage: React.FC = () => {
   const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
   const animTimerRef = useRef<number | null>(null);
   const handledScrollHashRef = useRef<string | null>(null);
+  const [highlightedSection, setHighlightedSection] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const [hashVersion, setHashVersion] = useState(0);
+
+  useEffect(() => {
+    const onHash = () => setHashVersion((v) => v + 1);
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const hasProcessedBatches = useMemo(
     () => uploadBatches.some((b) => b.status === 'PROCESSED'),
@@ -939,19 +954,39 @@ export const InsightsPage: React.FC = () => {
     const hash = window.location.hash;
     const query = hash.includes('?') ? hash.split('?')[1] : '';
     const section = new URLSearchParams(query).get('section');
-    if (section !== 'stuck-stock' || handledScrollHashRef.current === hash) return;
+
+    if (section !== 'stuck-stock' && section !== 'sales-vs-purchases') {
+      const savedY = consumePendingScrollY('insights');
+      if (savedY !== null) {
+        const restoreFrame = window.requestAnimationFrame(() => {
+          window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
+        });
+        return () => window.cancelAnimationFrame(restoreFrame);
+      }
+      return;
+    }
+
+    if (handledScrollHashRef.current === hash) return;
     handledScrollHashRef.current = hash;
     const frame = window.requestAnimationFrame(() => {
-      const el = document.getElementById('stuck-stock');
+      const el = document.getElementById(section);
       if (el) {
         el.scrollIntoView({
           behavior: prefersReducedMotion ? 'auto' : 'smooth',
-          block: 'start',
+          block: section === 'sales-vs-purchases' ? 'center' : 'start',
         });
+        setHighlightedSection(section);
+        if (highlightTimerRef.current !== null) {
+          window.clearTimeout(highlightTimerRef.current);
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedSection(null);
+          highlightTimerRef.current = null;
+        }, 1900);
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [analytics?.has_analysis, loading, prefersReducedMotion]);
+  }, [analytics?.has_analysis, loading, prefersReducedMotion, hashVersion, consumePendingScrollY]);
 
   const updatedLabel = formatShortDate(analytics?.completed_at || analytics?.created_at);
   const dateRangeLabel =
@@ -1337,7 +1372,12 @@ export const InsightsPage: React.FC = () => {
       </section>
 
       {/* 2. Sales vs Purchases */}
-      <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0">
+      <section
+        id="sales-vs-purchases"
+        className={`scroll-mt-6 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0 ${
+          highlightedSection === 'sales-vs-purchases' ? 'animate-focus-highlight' : ''
+        }`}
+      >
         <header className="flex flex-col gap-0.5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
             <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Sales vs Purchases</span>
@@ -1560,7 +1600,9 @@ export const InsightsPage: React.FC = () => {
       {/* 4. Stuck stock (220px column chart: positive stock value by days since last sale) */}
       <section
         id="stuck-stock"
-        className="scroll-mt-6 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0"
+        className={`scroll-mt-6 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0 ${
+          highlightedSection === 'stuck-stock' ? 'animate-focus-highlight' : ''
+        }`}
       >
         <header className="flex flex-col gap-0.5 min-w-0">
           <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Stuck stock</span>

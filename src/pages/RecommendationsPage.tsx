@@ -238,12 +238,61 @@ function getProductIdFromUrl(): number | null {
   }
 }
 
+function getExplicitTabFromUrl(): RecWorkspaceTab | null {
+  try {
+    const hash = window.location.hash;
+    const query = hash.includes('?') ? hash.split('?')[1] : '';
+    const tabParam = new URLSearchParams(query).get('tab');
+    if (tabParam === 'excess' || tabParam === 'slow' || tabParam === 'dead' || tabParam === 'excess_slow') {
+      return 'excess_slow';
+    }
+    if (tabParam === 'check_stock') return 'check_stock';
+    if (tabParam === 'to_order') return 'to_order';
+  } catch {
+    // Ignore URL errors
+  }
+  return null;
+}
+
+interface DrawerHint {
+  productId: number;
+  productName: string;
+  unit: string | null;
+}
+
+function readDrawerHint(productId: number): DrawerHint | null {
+  try {
+    const raw = window.sessionStorage.getItem('compass_rec_drawer_hint');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DrawerHint>;
+    if (parsed.productId === productId && typeof parsed.productName === 'string' && parsed.productName.trim()) {
+      return {
+        productId,
+        productName: parsed.productName.trim(),
+        unit: typeof parsed.unit === 'string' ? parsed.unit : null,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function clearDrawerHint() {
+  try {
+    window.sessionStorage.removeItem('compass_rec_drawer_hint');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const RecommendationsPage: React.FC = () => {
   const {
     isAuthenticated,
     uploadBatches,
     refreshUploadBatches,
     setImportModalOpen,
+    consumePendingScrollY,
     showToast,
   } = useCompass();
 
@@ -276,11 +325,18 @@ export const RecommendationsPage: React.FC = () => {
   const [qtyOverrides, setQtyOverrides] = useState<Record<number, number>>({});
 
   const [drawerProductId, setDrawerProductId] = useState<number | null>(null);
+  const [drawerHint, setDrawerHint] = useState<DrawerHint | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerRiskDetail, setDrawerRiskDetail] = useState<ProductRiskDetailResponse | null>(null);
   const [drawerReorderDetail, setDrawerReorderDetail] = useState<ProductReorderDetailResponse | null>(null);
+  const [highlightedProductId, setHighlightedProductId] = useState<number | null>(null);
+  const [pendingScrollProductId, setPendingScrollProductId] = useState<number | null>(null);
+  const [hashToken, setHashToken] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.hash : '',
+  );
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
-  const autoOpenedProductRef = useRef<number | null>(null);
+  const handledProductHashRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const handleTabChange = useCallback((nextTab: RecWorkspaceTab) => {
     setActiveTab(nextTab);
@@ -296,13 +352,20 @@ export const RecommendationsPage: React.FC = () => {
       // Ignore storage access errors
     }
     const onHashChange = () => {
+      const nextHash = window.location.hash;
+      setHashToken(nextHash);
       const nextTab = getTabFromUrlOrStorage();
       setActiveTab(nextTab);
       setSortBy(getDefaultSortForTab(nextTab));
-      autoOpenedProductRef.current = null;
+      handledProductHashRef.current = null;
     };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
   }, []);
 
   const hasProcessedBatches = useMemo(
@@ -1205,9 +1268,10 @@ export const RecommendationsPage: React.FC = () => {
   };
 
   // Drawer open & close
-  const openDrawer = useCallback(
-    async (row: UnifiedRow) => {
-      setDrawerProductId(row.productId);
+  const openDrawerById = useCallback(
+    async (productId: number, hint?: DrawerHint | null) => {
+      setDrawerProductId(productId);
+      setDrawerHint(hint ?? readDrawerHint(productId));
       setDrawerRiskDetail(null);
       setDrawerReorderDetail(null);
       const aid = reorderLatest?.analysis_id || riskLatest?.analysis_id || analytics?.analysis_id;
@@ -1216,8 +1280,8 @@ export const RecommendationsPage: React.FC = () => {
       setDrawerLoading(true);
       try {
         const [riskRes, reorderRes] = await Promise.allSettled([
-          getProductRiskDetailApi(row.productId, aid),
-          getProductReorderDetailApi(row.productId, aid),
+          getProductRiskDetailApi(productId, aid),
+          getProductReorderDetailApi(productId, aid),
         ]);
         setDrawerRiskDetail(riskRes.status === 'fulfilled' ? riskRes.value : null);
         setDrawerReorderDetail(reorderRes.status === 'fulfilled' ? reorderRes.value : null);
@@ -1228,8 +1292,21 @@ export const RecommendationsPage: React.FC = () => {
     [reorderLatest?.analysis_id, riskLatest?.analysis_id, analytics?.analysis_id],
   );
 
+  const openDrawer = useCallback(
+    async (row: UnifiedRow) => {
+      await openDrawerById(row.productId, {
+        productId: row.productId,
+        productName: row.productName,
+        unit: row.unit,
+      });
+    },
+    [openDrawerById],
+  );
+
   const closeDrawer = useCallback(() => {
+    clearDrawerHint();
     setDrawerProductId(null);
+    setDrawerHint(null);
     setDrawerRiskDetail(null);
     setDrawerReorderDetail(null);
   }, []);
@@ -1244,23 +1321,166 @@ export const RecommendationsPage: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [drawerProductId, closeDrawer]);
 
-  useEffect(() => {
-    const targetProductId = getProductIdFromUrl();
-    if (!targetProductId || autoOpenedProductRef.current === targetProductId) return;
-    const match = unifiedRows.find((r) => r.productId === targetProductId);
-    if (!match) return;
-    autoOpenedProductRef.current = targetProductId;
-    void openDrawer(match);
-  }, [unifiedRows, openDrawer]);
-
-  const drawerRow = useMemo(
-    () => (drawerProductId !== null ? unifiedRows.find((r) => r.productId === drawerProductId) ?? null : null),
-    [drawerProductId, unifiedRows],
-  );
-
   const hasAnyAnalysis = Boolean(
     analytics?.has_analysis || riskLatest?.has_risk_analysis || reorderLatest?.has_reorder_analysis,
   );
+
+  // Restore scroll position on Browser Back when not deep-linking to a product
+  useEffect(() => {
+    if (loading || !hasAnyAnalysis) return;
+    if (getProductIdFromUrl()) return;
+    const savedY = consumePendingScrollY('recommendations');
+    if (savedY === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading, hasAnyAnalysis, hashToken, consumePendingScrollY]);
+
+  // Handle ?product=<id> deep links (including supplier card expand, row highlight, and non-To-Order drawer)
+  useEffect(() => {
+    if (loading || !hasAnyAnalysis) return;
+    const targetProductId = getProductIdFromUrl();
+    if (!targetProductId) return;
+    const currentHash = window.location.hash || '';
+    if (handledProductHashRef.current === currentHash) return;
+    handledProductHashRef.current = currentHash;
+
+    const match = unifiedRows.find((r) => r.productId === targetProductId) ?? null;
+
+    if (match) {
+      // Ensure filters don't hide the target row
+      setSearch('');
+      setCategoryFilter('All Categories');
+      setSupplierFilter('All Suppliers');
+      setExcessSlowFilter('all');
+
+      const explicitTab = getExplicitTabFromUrl();
+      const inToOrder = match.needsReorder && !match.isNegativeStock;
+      const inCheckStock = match.isNegativeStock;
+      const inExcessSlow = match.isExcessOrSlow && !match.isNegativeStock;
+
+      let targetTab: RecWorkspaceTab = activeTab;
+      if (explicitTab === 'to_order' && inToOrder) {
+        targetTab = 'to_order';
+      } else if (explicitTab === 'check_stock' && inCheckStock) {
+        targetTab = 'check_stock';
+      } else if (explicitTab === 'excess_slow' && inExcessSlow) {
+        targetTab = 'excess_slow';
+      } else if (inToOrder) {
+        targetTab = 'to_order';
+      } else if (inCheckStock) {
+        targetTab = 'check_stock';
+      } else if (inExcessSlow) {
+        targetTab = 'excess_slow';
+      }
+
+      setActiveTab(targetTab);
+      setSortBy(getDefaultSortForTab(targetTab));
+
+      if (targetTab === 'to_order') {
+        const cardKey =
+          match.supplier && match.supplier.trim() ? match.supplier.trim() : NO_SUPPLIER_KEY;
+        setSupplierOpenOverrides((prev) => ({ ...prev, [cardKey]: true }));
+      }
+
+      setPendingScrollProductId(match.productId);
+      void openDrawer(match);
+    } else {
+      // Product is outside To Order / Check Stock / Excess & Slow (e.g. healthy Top 5 seller)
+      void openDrawerById(targetProductId);
+    }
+  }, [loading, hasAnyAnalysis, hashToken, unifiedRows, activeTab, openDrawer, openDrawerById]);
+
+  // Once the target product row is rendered (and on the right page), scroll it into view and briefly highlight it
+  useEffect(() => {
+    if (pendingScrollProductId === null) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (activeTab !== 'to_order') {
+      const idx = filteredRows.findIndex((r) => r.productId === pendingScrollProductId);
+      if (idx >= 0) {
+        const neededPage = Math.floor(idx / TABLE_PAGE_SIZE) + 1;
+        if (currentPage !== neededPage) {
+          setCurrentPage(neededPage);
+          return;
+        }
+      }
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      const el = document.getElementById(`rec-product-${pendingScrollProductId}`);
+      if (!el) return;
+      el.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'center',
+      });
+      setHighlightedProductId(pendingScrollProductId);
+      setPendingScrollProductId(null);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedProductId(null);
+        highlightTimerRef.current = null;
+      }, 1900);
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingScrollProductId, activeTab, filteredRows, currentPage, supplierOpenOverrides]);
+
+  const drawerRow = useMemo<UnifiedRow | null>(() => {
+    if (drawerProductId === null) return null;
+    const existing = unifiedRows.find((r) => r.productId === drawerProductId);
+    if (existing) return existing;
+
+    const riskProd = drawerRiskDetail?.product_risk ?? null;
+    const rec = drawerReorderDetail?.recommendation ?? null;
+    const prodItem = productsById.get(drawerProductId) ?? null;
+    const hint = drawerHint && drawerHint.productId === drawerProductId ? drawerHint : null;
+
+    if (!riskProd && !rec && !prodItem && !hint) return null;
+
+    const currentStock =
+      riskProd?.current_stock ?? rec?.current_stock ?? prodItem?.current_stock ?? null;
+    const isNeg = currentStock !== null && currentStock < 0;
+    const productName =
+      riskProd?.product_name ||
+      rec?.product_name ||
+      prodItem?.product_name ||
+      hint?.productName ||
+      `Product #${drawerProductId}`;
+
+    return {
+      productId: drawerProductId,
+      productCode: riskProd?.product_code ?? rec?.product_code ?? prodItem?.product_code ?? null,
+      productName,
+      subtitle: null,
+      category: riskProd?.category || rec?.category || prodItem?.category || 'Uncategorized',
+      unit: rec?.unit ?? prodItem?.unit ?? hint?.unit ?? null,
+      currentStock,
+      stockValue: riskProd?.stock_value ?? prodItem?.stock_value ?? null,
+      isNegativeStock: isNeg,
+      needsReorder: Boolean(rec?.needs_reorder && !isNeg),
+      isExcessOrSlow: Boolean(riskProd?.excess_stock || riskProd?.slow_dead_status),
+      excessValue: riskProd?.excess_stock?.excess_value ?? null,
+      defaultQty: rec?.suggested_quantity ?? null,
+      unitRate: rec?.estimated_unit_rate ?? prodItem?.avg_purchase_rate ?? null,
+      supplier: rec?.suggested_supplier ?? prodItem?.primary_supplier ?? null,
+      priorityKey: rec?.priority || 'NONE',
+      priorityLabel: rec?.priority || '—',
+      reason: '',
+      reorderItem: rec,
+      stockoutItem: riskProd?.stockout_risk ?? null,
+      excessItem: riskProd?.excess_stock ?? null,
+      slowItem: riskProd?.slow_dead_status ?? null,
+      deadItem: null,
+      productItem: prodItem,
+    };
+  }, [drawerProductId, unifiedRows, drawerRiskDetail, drawerReorderDetail, productsById, drawerHint]);
   const updatedLabel = formatShortDate(
     reorderLatest?.calculated_at || riskLatest?.detected_at || analytics?.completed_at || analytics?.created_at,
   );
@@ -1829,10 +2049,11 @@ export const RecommendationsPage: React.FC = () => {
                             return (
                               <tr
                                 key={row.productId}
+                                id={`rec-product-${row.productId}`}
                                 onClick={() => void openDrawer(row)}
-                                className={`hover:bg-surface-muted/80 transition-colors cursor-pointer ${
+                                className={`scroll-mt-24 hover:bg-surface-muted/80 transition-colors cursor-pointer ${
                                   isTicked ? '' : 'opacity-55'
-                                }`}
+                                } ${highlightedProductId === row.productId ? 'animate-focus-highlight' : ''}`}
                               >
                                 <td
                                   className="px-3 py-2 text-center"
@@ -1969,8 +2190,11 @@ export const RecommendationsPage: React.FC = () => {
                   pageRows.map((row) => (
                     <tr
                       key={row.productId}
+                      id={`rec-product-${row.productId}`}
                       onClick={() => void openDrawer(row)}
-                      className="hover:bg-surface-muted/80 transition-colors cursor-pointer"
+                      className={`scroll-mt-24 hover:bg-surface-muted/80 transition-colors cursor-pointer ${
+                        highlightedProductId === row.productId ? 'animate-focus-highlight' : ''
+                      }`}
                     >
                       <td className="px-5 py-2.5 min-w-[200px] max-w-[460px]">
                         <div className="font-label text-label-md text-ink truncate" title={row.productName}>
@@ -2162,8 +2386,11 @@ export const RecommendationsPage: React.FC = () => {
                     return (
                       <tr
                         key={row.productId}
+                        id={`rec-product-${row.productId}`}
                         onClick={() => void openDrawer(row)}
-                        className="hover:bg-surface-muted/80 transition-colors cursor-pointer"
+                        className={`scroll-mt-24 hover:bg-surface-muted/80 transition-colors cursor-pointer ${
+                          highlightedProductId === row.productId ? 'animate-focus-highlight' : ''
+                        }`}
                       >
                         <td className="px-5 py-2.5 min-w-[220px] max-w-[440px]">
                           <div className="font-label text-label-md text-ink truncate" title={row.productName}>

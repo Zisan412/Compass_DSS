@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BackendBusiness,
   type BackendUser,
@@ -137,6 +137,7 @@ function mergeBackendBusiness(prev: CompanyProfile, remote: BackendBusiness | nu
 interface CompassContextValue {
   route: RouteId;
   navigate: (to: RouteId, query?: string) => void;
+  consumePendingScrollY: (expectedRoute: RouteId) => number | null;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
   isAuthenticated: boolean;
@@ -246,14 +247,59 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [state.isAuthenticated, route]);
 
+  const scrollPositionsRef = useRef<Record<string, number>>({});
+  const currentHashRef = useRef<string>(typeof window !== 'undefined' ? window.location.hash || '#/' : '#/');
+  const isProgrammaticNavRef = useRef(false);
+  const pendingRestoreRef = useRef<{ route: RouteId; hash: string; y: number } | null>(null);
+  const restoreLockUntilRef = useRef<number>(0);
+
+  const consumePendingScrollY = useCallback((expectedRoute: RouteId): number | null => {
+    const pending = pendingRestoreRef.current;
+    if (!pending || pending.route !== expectedRoute) return null;
+    pendingRestoreRef.current = null;
+    restoreLockUntilRef.current = Date.now() + 250;
+    return pending.y;
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => {
+      if (Date.now() < restoreLockUntilRef.current) return;
+      const hashKey = currentHashRef.current || window.location.hash || '#/';
+      scrollPositionsRef.current[hashKey] = window.scrollY;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   useEffect(() => {
     const onHashChange = () => {
+      const nextHash = window.location.hash || '#/';
       const next = parseRouteFromHash();
+      const wasProgrammatic = isProgrammaticNavRef.current;
+      isProgrammaticNavRef.current = false;
+
       if (!state.isAuthenticated && next !== 'login' && next !== 'signup') {
+        currentHashRef.current = ROUTE_TO_HASH.login;
+        pendingRestoreRef.current = null;
         setRoute('login');
         window.location.hash = ROUTE_TO_HASH.login;
         return;
       }
+
+      if (!wasProgrammatic) {
+        const savedY = scrollPositionsRef.current[nextHash];
+        if (typeof savedY === 'number' && Number.isFinite(savedY)) {
+          pendingRestoreRef.current = { route: next, hash: nextHash, y: savedY };
+          restoreLockUntilRef.current = Date.now() + 450;
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
+          });
+        } else {
+          pendingRestoreRef.current = null;
+        }
+      }
+
+      currentHashRef.current = nextHash;
       setRoute(next);
     };
     window.addEventListener('hashchange', onHashChange);
@@ -271,13 +317,25 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [toastMessage]);
 
   const navigate = useCallback((to: RouteId, query?: string) => {
+    const prevHash = window.location.hash || '#/';
+    scrollPositionsRef.current[prevHash] = window.scrollY;
+    pendingRestoreRef.current = null;
+
     setRoute(to);
     const baseHash = ROUTE_TO_HASH[to];
-    const targetHash = query ? `${baseHash}?${query.replace(/^\?/, '')}` : baseHash;
+    const cleanQuery = query ? query.replace(/^\?/, '') : '';
+    const targetHash = cleanQuery ? `${baseHash}?${cleanQuery}` : baseHash;
+    const hasDeepTarget =
+      cleanQuery.includes('section=') || cleanQuery.includes('product=');
+
+    currentHashRef.current = targetHash;
     if (window.location.hash !== targetHash) {
+      isProgrammaticNavRef.current = true;
       window.location.hash = targetHash;
     }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    if (!hasDeepTarget) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
   }, []);
 
   const addActivity = useCallback((description: string) => {
@@ -818,6 +876,7 @@ export const CompassProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const value: CompassContextValue = {
     route,
     navigate,
+    consumePendingScrollY,
     sidebarCollapsed,
     setSidebarCollapsed,
     isAuthenticated: state.isAuthenticated,

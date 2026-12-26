@@ -298,6 +298,43 @@
   animation: compassCriticalPulse 2s ease-in-out infinite;
 }
 
+@keyframes compassFocusHighlight {
+  0% {
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0);
+  }
+  12%, 62% {
+    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.55), 0 0 0 6px rgba(15, 118, 110, 0.12);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0);
+  }
+}
+
+@keyframes compassRowHighlight {
+  0% {
+    background-color: transparent;
+  }
+  12%, 62% {
+    background-color: rgba(15, 118, 110, 0.10);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.animate-focus-highlight {
+  animation: compassFocusHighlight 1800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+tr.animate-focus-highlight {
+  animation: none;
+  box-shadow: inset 3px 0 0 #0F766E;
+}
+
+tr.animate-focus-highlight > td {
+  animation: compassRowHighlight 1800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 .animate-sync-pulse {
   animation: compassPulseRing 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }

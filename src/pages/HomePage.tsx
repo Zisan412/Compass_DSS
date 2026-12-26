@@ -71,6 +71,7 @@ export const HomePage: React.FC = () => {
     refreshUploadBatches,
     setImportModalOpen,
     navigate,
+    consumePendingScrollY,
     showToast,
   } = useCompass();
 
@@ -168,6 +169,38 @@ export const HomePage: React.FC = () => {
   useEffect(() => {
     void loadHomeData();
   }, [loadHomeData, uploadBatches]);
+
+  useEffect(() => {
+    if (loading || !analytics?.has_analysis) return;
+    const savedY = consumePendingScrollY('home');
+    if (savedY === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading, analytics?.has_analysis, consumePendingScrollY]);
+
+  const openProductDrawerLink = useCallback(
+    (product: { productId: number; productName: string; unit?: string | null }, tabQuery?: string) => {
+      try {
+        window.sessionStorage.setItem(
+          'compass_rec_drawer_hint',
+          JSON.stringify({
+            productId: product.productId,
+            productName: product.productName,
+            unit: product.unit ?? null,
+          }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      const query = tabQuery
+        ? `tab=${tabQuery}&product=${product.productId}`
+        : `product=${product.productId}`;
+      navigate('recommendations', query);
+    },
+    [navigate],
+  );
 
   const handleRecalculate = async () => {
     setIsRecalculating(true);
@@ -673,11 +706,11 @@ export const HomePage: React.FC = () => {
         <div
           role="link"
           tabIndex={0}
-          onClick={() => navigate('insights')}
+          onClick={() => navigate('insights', 'section=sales-vs-purchases')}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              navigate('insights');
+              navigate('insights', 'section=sales-vs-purchases');
             }
           }}
           className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
@@ -711,11 +744,11 @@ export const HomePage: React.FC = () => {
         <div
           role="link"
           tabIndex={0}
-          onClick={() => navigate('insights')}
+          onClick={() => navigate('insights', 'section=sales-vs-purchases')}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              navigate('insights');
+              navigate('insights', 'section=sales-vs-purchases');
             }
           }}
           className="px-5 py-4 flex flex-col gap-1 cursor-pointer hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/25"
@@ -802,11 +835,11 @@ export const HomePage: React.FC = () => {
         <section
           role="link"
           tabIndex={0}
-          onClick={() => navigate('insights')}
+          onClick={() => navigate('insights', 'section=sales-vs-purchases')}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              navigate('insights');
+              navigate('insights', 'section=sales-vs-purchases');
             }
           }}
           className="animate-stagger-2 lg:col-span-8 bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0 cursor-pointer hover:border-line-strong transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
@@ -898,7 +931,10 @@ export const HomePage: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => navigate('insights')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('insights', 'section=sales-vs-purchases');
+                }}
                 className="font-label text-label-sm text-accent hover:underline inline-flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
               >
                 <span>Insights</span>
@@ -1178,7 +1214,26 @@ export const HomePage: React.FC = () => {
                 return (
                   <div
                     key={product.product_id}
-                    className="flex flex-col gap-1.5 group cursor-default rounded-md px-1.5 -mx-1.5 py-1 -my-1 hover:bg-surface-muted/80 transition-colors"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() =>
+                      openProductDrawerLink({
+                        productId: product.product_id,
+                        productName: product.product_name,
+                        unit: product.unit ?? null,
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openProductDrawerLink({
+                          productId: product.product_id,
+                          productName: product.product_name,
+                          unit: product.unit ?? null,
+                        });
+                      }
+                    }}
+                    className="flex flex-col gap-1.5 group cursor-pointer rounded-md px-1.5 -mx-1.5 py-1 -my-1 hover:bg-surface-muted/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
                     onMouseEnter={(e) =>
                       setChartTooltip({
                         title: product.product_name,
@@ -1347,11 +1402,25 @@ export const HomePage: React.FC = () => {
                       key={row.productId}
                       role="link"
                       tabIndex={0}
-                      onClick={() => navigate('recommendations', `tab=to_order&product=${row.productId}`)}
+                      onClick={() =>
+                        openProductDrawerLink(
+                          {
+                            productId: row.productId,
+                            productName: row.productName,
+                          },
+                          'to_order',
+                        )
+                      }
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          navigate('recommendations', `tab=to_order&product=${row.productId}`);
+                          openProductDrawerLink(
+                            {
+                              productId: row.productId,
+                              productName: row.productName,
+                            },
+                            'to_order',
+                          );
                         }
                       }}
                       className="hover:bg-surface-muted transition-colors cursor-pointer focus:outline-none focus-visible:bg-surface-muted"
