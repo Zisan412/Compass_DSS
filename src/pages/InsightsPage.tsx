@@ -916,7 +916,7 @@ export const InsightsPage: React.FC = () => {
     animTimerRef.current = window.setTimeout(() => {
       setAllowLoadAnimation(false);
       animTimerRef.current = null;
-    }, 950);
+    }, 1450);
     return () => {
       if (animTimerRef.current !== null) {
         window.clearTimeout(animTimerRef.current);
@@ -1362,7 +1362,7 @@ export const InsightsPage: React.FC = () => {
                   activeDot={TEAL_ACTIVE_DOT}
                   label={renderDemandEndLabel}
                   isAnimationActive={chartAnimActive}
-                  animationDuration={800}
+                  animationDuration={1200}
                   animationEasing="ease-out"
                 />
               </AreaChart>
@@ -1469,7 +1469,7 @@ export const InsightsPage: React.FC = () => {
                   dot={TEAL_DOT}
                   activeDot={TEAL_ACTIVE_DOT}
                   isAnimationActive={chartAnimActive}
-                  animationDuration={800}
+                  animationDuration={1200}
                   animationEasing="ease-out"
                 />
                 <Line
@@ -1483,7 +1483,7 @@ export const InsightsPage: React.FC = () => {
                   activeDot={GREY_ACTIVE_DOT}
                   isAnimationActive={chartAnimActive}
                   animationBegin={60}
-                  animationDuration={800}
+                  animationDuration={1200}
                   animationEasing="ease-out"
                 />
               </LineChart>

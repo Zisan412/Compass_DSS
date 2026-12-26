@@ -184,6 +184,7 @@ export const HomePage: React.FC = () => {
   const [hoveredMovementKey, setHoveredMovementKey] = useState<string | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [chartPeriod, setChartPeriod] = useState<'6m' | '12m' | 'all'>('6m');
+  const [lineDrawNonce, setLineDrawNonce] = useState(0);
 
   const chartsReady = Boolean(analytics?.has_analysis && !loading);
   const salesReveal = useChartReveal('home-sales-chart', chartsReady);
@@ -359,18 +360,37 @@ export const HomePage: React.FC = () => {
     );
 
     const sorted = [...eligible].sort((a, b) => {
-      const da = stockoutByProductId.get(a.product_id)?.days_until_stockout;
-      const db = stockoutByProductId.get(b.product_id)?.days_until_stockout;
-      const hasDa = da !== null && da !== undefined && Number.isFinite(da);
-      const hasDb = db !== null && db !== undefined && Number.isFinite(db);
+      const aRisk = stockoutByProductId.get(a.product_id);
+      const bRisk = stockoutByProductId.get(b.product_id);
 
-      if (hasDa && hasDb && da !== db) return da - db;
-      if (hasDa && !hasDb) return -1;
-      if (!hasDa && hasDb) return 1;
-
-      const pa = PRIORITY_RANK[a.priority] ?? 9;
-      const pb = PRIORITY_RANK[b.priority] ?? 9;
+      const pa = PRIORITY_RANK[(a.priority || aRisk?.risk_level || '').toUpperCase()] ?? 9;
+      const pb = PRIORITY_RANK[(b.priority || bRisk?.risk_level || '').toUpperCase()] ?? 9;
       if (pa !== pb) return pa - pb;
+
+      const daRaw = aRisk?.days_until_stockout;
+      const dbRaw = bRisk?.days_until_stockout;
+      const da =
+        daRaw !== null && daRaw !== undefined && Number.isFinite(daRaw)
+          ? daRaw
+          : a.current_stock === 0
+            ? 0
+            : Number.POSITIVE_INFINITY;
+      const db =
+        dbRaw !== null && dbRaw !== undefined && Number.isFinite(dbRaw)
+          ? dbRaw
+          : b.current_stock === 0
+            ? 0
+            : Number.POSITIVE_INFINITY;
+      if (da !== db) return da - db;
+
+      const qa = Number.isFinite(a.suggested_quantity) ? a.suggested_quantity : 0;
+      const qb = Number.isFinite(b.suggested_quantity) ? b.suggested_quantity : 0;
+      if (qb !== qa) return qb - qa;
+
+      const aNoRate = a.estimated_cost === null;
+      const bNoRate = b.estimated_cost === null;
+      if (aNoRate !== bNoRate) return aNoRate ? 1 : -1;
+
       return a.product_name.localeCompare(b.product_name);
     });
 
@@ -606,7 +626,7 @@ export const HomePage: React.FC = () => {
     { key: 'none', label: 'No sales', count: mov.NON_MOVING, color: '#9CA3AF' },
   ];
   const movementTotal = movementSegments.reduce((sum, seg) => sum + seg.count, 0);
-  const donutRadius = 52;
+  const donutRadius = 86;
   const donutCircumference = 2 * Math.PI * donutRadius;
   let donutRunningOffset = 0;
   const movementArcs = movementSegments.map((seg) => {
@@ -624,14 +644,14 @@ export const HomePage: React.FC = () => {
 
   const totalReorderCount = reorder?.products_requiring_reorder ?? urgentData.totalEligible;
 
-  // Monthly Sales vs Purchases (default 6M; switch to line chart when > 12 months)
+  // Monthly Sales vs Purchases (bars for 6M; line chart for 12M and All)
   const trends =
     chartPeriod === '6m'
       ? allTrends.slice(-6)
       : chartPeriod === '12m'
         ? allTrends.slice(-12)
         : allTrends;
-  const isLineMode = trends.length > 12;
+  const isLineMode = trends.length > 6;
   const selectedMonths = trends.length;
   const isFullHistory = selectedMonths > 0 && selectedMonths === allTrends.length;
   const periodShortLabel =
@@ -715,12 +735,18 @@ export const HomePage: React.FC = () => {
   const purchLinePath = barGroups
     .map((g, i) => `${i === 0 ? 'M' : 'L'} ${g.centerX.toFixed(1)} ${g.purchY.toFixed(1)}`)
     .join(' ');
-  const labelStep = isLineMode ? Math.max(2, Math.ceil(barGroups.length / 7)) : 1;
+  const maxLineLabels = 6;
+  const lineLabelStep =
+    barGroups.length > 1
+      ? Math.max(2, Math.floor((barGroups.length - 1) / (maxLineLabels - 1)))
+      : 1;
   const shouldShowXLabel = (idx: number): boolean => {
     if (!isLineMode) return true;
     const lastIdx = barGroups.length - 1;
+    if (lastIdx <= 0) return true;
     if (idx === 0 || idx === lastIdx) return true;
-    return idx % labelStep === 0 && lastIdx - idx >= Math.ceil(labelStep / 2);
+    if (barGroups.length <= maxLineLabels) return true;
+    return idx % lineLabelStep === 0 && lastIdx - idx >= Math.max(2, Math.ceil(lineLabelStep * 0.75));
   };
 
   const peakMonth =
@@ -997,6 +1023,9 @@ export const HomePage: React.FC = () => {
                           setHoveredTrendIdx(null);
                           setChartTooltip(null);
                           setChartPeriod(opt.value);
+                          if (opt.value !== '6m' && opt.value !== chartPeriod && !prefersReducedMotionNow()) {
+                            setLineDrawNonce((n) => n + 1);
+                          }
                         }}
                         className={`px-2 py-0.5 rounded-[4px] font-label text-[12px] transition-colors whitespace-nowrap cursor-pointer ${
                           active
@@ -1059,7 +1088,7 @@ export const HomePage: React.FC = () => {
           ) : (
             <div className="w-full overflow-x-auto">
               <svg
-                key={`${chartPeriod}-${isLineMode ? 'line' : 'bar'}`}
+                key={`${chartPeriod}-${isLineMode ? `line-${lineDrawNonce}` : 'bar'}`}
                 viewBox={`0 0 ${svgW} ${svgH}`}
                 className="w-full min-w-[320px] sm:min-w-[420px] h-[248px] overflow-visible"
                 role="img"
@@ -1107,11 +1136,15 @@ export const HomePage: React.FC = () => {
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       pathLength={1}
-                      className={salesReveal.mode === 'animating' ? 'animate-draw-line-slow' : ''}
+                      className={
+                        salesReveal.mode === 'animating' || (salesReveal.mode === 'done' && lineDrawNonce > 0 && !prefersReducedMotionNow())
+                          ? 'animate-draw-line-1200'
+                          : ''
+                      }
                       style={
                         salesReveal.mode === 'waiting'
                           ? { strokeDasharray: 1, strokeDashoffset: 1 }
-                          : salesReveal.mode === 'animating'
+                          : salesReveal.mode === 'animating' || (salesReveal.mode === 'done' && lineDrawNonce > 0 && !prefersReducedMotionNow())
                             ? { animationDelay: '90ms' }
                             : undefined
                       }
@@ -1124,7 +1157,11 @@ export const HomePage: React.FC = () => {
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       pathLength={1}
-                      className={salesReveal.mode === 'animating' ? 'animate-draw-line-slow' : ''}
+                      className={
+                        salesReveal.mode === 'animating' || (salesReveal.mode === 'done' && lineDrawNonce > 0 && !prefersReducedMotionNow())
+                          ? 'animate-draw-line-1200'
+                          : ''
+                      }
                       style={
                         salesReveal.mode === 'waiting'
                           ? { strokeDasharray: 1, strokeDashoffset: 1 }
@@ -1264,7 +1301,7 @@ export const HomePage: React.FC = () => {
                           fontWeight={isPeak || isHovered ? '600' : '400'}
                           fontFamily="Public Sans, sans-serif"
                         >
-                          {barGroups.length > 7 ? g.short_label : g.label}
+                          {g.label}
                         </text>
                       )}
                       <rect
@@ -1396,9 +1433,9 @@ export const HomePage: React.FC = () => {
                     }}
                     onMouseLeave={() => setChartTooltip(null)}
                   >
-                    <div className="flex items-baseline justify-between gap-2 min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
                       <span
-                        className="font-label text-label-sm text-ink truncate"
+                        className="font-label text-label-sm text-ink line-clamp-2 leading-snug break-words min-w-0"
                         title={product.product_name}
                       >
                         {product.product_name}
@@ -1444,7 +1481,7 @@ export const HomePage: React.FC = () => {
               Urgent Top 5 — Stock Runway
             </h2>
             <p className="font-body text-body-sm text-ink-muted">
-              Reorder items with non-negative stock, sorted by days of cover
+              Reorder items with non-negative stock, sorted by priority, days left, then order qty
               {leadTimeDays ? ` vs. ${leadTimeDays}-day supplier lead time marker (vertical line).` : '.'}
             </p>
           </div>
@@ -1581,41 +1618,47 @@ export const HomePage: React.FC = () => {
                         {row.currentStock.toLocaleString('en-IN')}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className="w-28 h-2 bg-rail rounded-[2px] relative shrink-0"
-                            title={
-                              days !== null
-                                ? `${days.toFixed(1).replace(/\.0$/, '')} days cover${leadTimeDays ? ` vs ${leadTimeDays}-day lead time` : ''}`
-                                : 'Days of cover unavailable'
-                            }
-                          >
-                            {days !== null && barPct > 0 && (
-                              <div
-                                className={`${
-                                  runwayReveal.mode === 'animating' ? 'animate-bar-x-slow ' : ''
-                                }h-full rounded-[2px] ${barColor}`}
-                                style={{
-                                  width: `${barPct}%`,
-                                  ...(runwayReveal.mode === 'waiting'
-                                    ? { transform: 'scaleX(0)', transformOrigin: 'left center' }
-                                    : runwayReveal.mode === 'animating'
-                                      ? { animationDelay: `${idx * 60}ms` }
-                                      : {}),
-                                }}
-                              />
-                            )}
-                            {leadMarkerPct !== null && (
-                              <div
-                                className="absolute -top-0.5 -bottom-0.5 w-[1.5px] bg-ink"
-                                style={{ left: `${leadMarkerPct}%` }}
-                              />
-                            )}
-                          </div>
-                          <span className={`font-mono text-[12px] tabular-nums ${days !== null ? textColor : 'text-ink-subtle'}`}>
-                            {days !== null ? `${Math.round(days)}d` : '—'}
+                        {row.currentStock === 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-sm border border-danger/20 bg-danger-soft text-danger font-label text-[11.5px] font-medium whitespace-nowrap">
+                            Out of stock
                           </span>
-                        </div>
+                        ) : (
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className="w-28 h-2 bg-rail rounded-[2px] relative shrink-0"
+                              title={
+                                days !== null
+                                  ? `${days.toFixed(1).replace(/\.0$/, '')} days cover${leadTimeDays ? ` vs ${leadTimeDays}-day lead time` : ''}`
+                                  : 'Days of cover unavailable'
+                              }
+                            >
+                              {days !== null && barPct > 0 && (
+                                <div
+                                  className={`${
+                                    runwayReveal.mode === 'animating' ? 'animate-bar-x-slow ' : ''
+                                  }h-full rounded-[2px] ${barColor}`}
+                                  style={{
+                                    width: `${barPct}%`,
+                                    ...(runwayReveal.mode === 'waiting'
+                                      ? { transform: 'scaleX(0)', transformOrigin: 'left center' }
+                                      : runwayReveal.mode === 'animating'
+                                        ? { animationDelay: `${idx * 60}ms` }
+                                        : {}),
+                                  }}
+                                />
+                              )}
+                              {leadMarkerPct !== null && (
+                                <div
+                                  className="absolute -top-0.5 -bottom-0.5 w-[1.5px] bg-ink"
+                                  style={{ left: `${leadMarkerPct}%` }}
+                                />
+                              )}
+                            </div>
+                            <span className={`font-mono text-[12px] tabular-nums ${days !== null ? textColor : 'text-ink-subtle'}`}>
+                              {days !== null ? `${Math.round(days)}d` : '—'}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span
@@ -1752,10 +1795,10 @@ export const HomePage: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 min-w-0">
-              <div className="relative w-36 h-36 shrink-0">
+            <div className="flex-1 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-6 min-w-0">
+              <div className="relative w-[220px] h-[220px] shrink-0">
                 <svg
-                  viewBox="0 0 140 140"
+                  viewBox="0 0 220 220"
                   className="w-full h-full -rotate-90"
                   role="img"
                   aria-label="Product movement breakdown donut chart"
@@ -1763,12 +1806,12 @@ export const HomePage: React.FC = () => {
                   <defs>
                     <mask id="home-donut-draw-mask">
                       <circle
-                        cx="70"
-                        cy="70"
+                        cx="110"
+                        cy="110"
                         r={donutRadius}
                         fill="none"
                         stroke="#FFFFFF"
-                        strokeWidth="22"
+                        strokeWidth="40"
                         pathLength={1}
                         className={donutReveal.mode === 'animating' ? 'animate-draw-line-slow' : ''}
                         style={
@@ -1779,18 +1822,18 @@ export const HomePage: React.FC = () => {
                       />
                     </mask>
                   </defs>
-                  <circle cx="70" cy="70" r={donutRadius} fill="none" stroke="#F2F0EC" strokeWidth="18" />
+                  <circle cx="110" cy="110" r={donutRadius} fill="none" stroke="#F2F0EC" strokeWidth="34" />
                   <g mask="url(#home-donut-draw-mask)">
                     {movementArcs.map((arc) =>
                       arc.len > 0 ? (
                         <circle
                           key={arc.key}
-                          cx="70"
-                          cy="70"
+                          cx="110"
+                          cy="110"
                           r={donutRadius}
                           fill="none"
                           stroke={arc.color}
-                          strokeWidth={hoveredMovementKey === arc.key ? 20 : 18}
+                          strokeWidth={hoveredMovementKey === arc.key ? 38 : 34}
                           strokeDasharray={`${arc.len} ${donutCircumference}`}
                           strokeDashoffset={arc.offset}
                           opacity={hoveredMovementKey === null || hoveredMovementKey === arc.key ? 1 : 0.45}
@@ -1827,10 +1870,10 @@ export const HomePage: React.FC = () => {
                   </g>
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <span className="font-mono text-section-title font-semibold text-ink tabular-nums leading-tight">
+                  <span className="font-mono text-[22px] font-semibold text-ink tabular-nums leading-tight">
                     {movementTotal.toLocaleString('en-IN')}
                   </span>
-                  <span className="font-body text-[11.5px] text-ink-muted leading-tight">Total</span>
+                  <span className="font-body text-[12.5px] text-ink-muted leading-tight">Total</span>
                 </div>
               </div>
 

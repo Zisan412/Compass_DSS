@@ -258,6 +258,12 @@
   animation: compassDrawStroke 1400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.animate-draw-line-1200 {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: compassDrawStroke 1200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .animate-area-fade {
   animation: compassFadeIn 750ms ease-out 260ms both;
 }

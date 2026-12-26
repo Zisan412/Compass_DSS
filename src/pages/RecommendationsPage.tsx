@@ -862,7 +862,7 @@ export const RecommendationsPage: React.FC = () => {
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = activeTabBaseRows.filter((row) => {
-      if (categoryFilter !== 'All Categories' && row.category !== categoryFilter) return false;
+      if (activeTab !== 'check_stock' && categoryFilter !== 'All Categories' && row.category !== categoryFilter) return false;
       if (activeTab !== 'check_stock' && supplierFilter !== 'All Suppliers') {
         const rowKey = row.supplier?.trim() || NO_SUPPLIER_KEY;
         if (rowKey !== supplierFilter) return false;
@@ -1680,23 +1680,6 @@ export const RecommendationsPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => handleTabChange('check_stock')}
-          className="px-5 py-4 flex flex-col gap-1 text-left hover:bg-surface-muted transition-colors cursor-pointer"
-        >
-          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Check stock</span>
-          <AnimatedNumber
-            value={summaryStats.checkStockCount}
-            className={`font-mono text-kpi tabular-nums tracking-tight ${
-              summaryStats.checkStockCount > 0 ? 'text-danger' : 'text-ink'
-            }`}
-          />
-          <span className="font-body text-body-sm text-ink-muted">
-            Negative stock — no qty suggested
-          </span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => handleTabChange('excess_slow')}
           className="px-5 py-4 flex flex-col gap-1 text-left hover:bg-surface-muted transition-colors cursor-pointer"
           title={summaryStats.excessSlowValue > 0 ? formatExactINR(summaryStats.excessSlowValue) : undefined}
@@ -1718,6 +1701,23 @@ export const RecommendationsPage: React.FC = () => {
             {deadItems.length.toLocaleString('en-IN')} dead
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('check_stock')}
+          className="px-5 py-4 flex flex-col gap-1 text-left hover:bg-surface-muted transition-colors cursor-pointer"
+        >
+          <span className="font-label text-label-sm text-ink-muted whitespace-nowrap">Check stock</span>
+          <AnimatedNumber
+            value={summaryStats.checkStockCount}
+            className={`font-mono text-kpi tabular-nums tracking-tight ${
+              summaryStats.checkStockCount > 0 ? 'text-danger' : 'text-ink'
+            }`}
+          />
+          <span className="font-body text-body-sm text-ink-muted">
+            Negative stock — no qty suggested
+          </span>
+        </button>
       </section>
 
       {/* Shared tabs + toolbar strip (stays visible on page scroll) */}
@@ -1726,8 +1726,8 @@ export const RecommendationsPage: React.FC = () => {
           {(
             [
               { id: 'to_order' as const, label: 'To Order', count: tabBuckets.toOrder.length },
-              { id: 'check_stock' as const, label: 'Check Stock', count: tabBuckets.checkStock.length },
               { id: 'excess_slow' as const, label: 'Excess & Slow', count: tabBuckets.excessSlow.length },
+              { id: 'check_stock' as const, label: 'Check Stock', count: tabBuckets.checkStock.length },
             ] as const
           ).map((tab) => {
             const isSelected = activeTab === tab.id;
@@ -1793,7 +1793,7 @@ export const RecommendationsPage: React.FC = () => {
             />
           )}
 
-          {showCategoryFilter && (
+          {activeTab !== 'check_stock' && showCategoryFilter && (
             <EditorialSelect
               ariaLabel="Category filter"
               size="sm"
@@ -2167,20 +2167,17 @@ export const RecommendationsPage: React.FC = () => {
                           inventory_2
                         </span>
                         <div className="font-label text-label-md text-ink">
-                          {search || categoryFilter !== 'All Categories'
+                          {search
                             ? 'No matching products'
                             : 'No negative stock items found'}
                         </div>
-                        {(search || categoryFilter !== 'All Categories') && (
+                        {search && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setSearch('');
-                              setCategoryFilter('All Categories');
-                            }}
+                            onClick={() => setSearch('')}
                             className="font-label text-label-sm text-accent hover:underline mt-1 cursor-pointer"
                           >
-                            Clear filters
+                            Clear search
                           </button>
                         )}
                       </div>
