@@ -195,7 +195,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
             <div className={`sidebar-label min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
               <div className="font-label text-label-md text-ink truncate">{user.fullName}</div>
-              <div className="font-body text-label-sm text-ink-muted truncate">Owner · {user.role}</div>
+              {company.name && (
+                <div className="font-body text-label-sm text-ink-muted truncate">{company.name}</div>
+              )}
             </div>
           </button>
           <button
