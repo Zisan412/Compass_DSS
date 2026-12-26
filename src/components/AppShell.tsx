@@ -63,7 +63,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           sidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[232px]'
         } shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-line flex flex-col justify-between min-h-0 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:z-20 transition-[width] duration-200`}
       >
-        <div id="sidebar-top" className={`${sidebarCollapsed ? 'p-3' : 'p-5'} flex flex-col gap-7 lg:flex-1 lg:min-h-0 lg:overflow-y-auto`}>
+        <div id="sidebar-top" className={`${sidebarCollapsed ? 'p-3' : 'px-3 py-4 lg:p-5'} flex flex-col gap-4 lg:gap-7 lg:flex-1 lg:min-h-0 lg:overflow-y-auto`}>
           {/* Brand + Collapse Toggle */}
           <div
             id="sidebar-brand-row"
@@ -121,7 +121,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           {/* Clean Navigation */}
-          <nav aria-label="Primary" className="flex flex-row lg:flex-col gap-1 overflow-x-auto">
+          <nav aria-label="Primary" className="grid grid-cols-4 lg:flex lg:flex-col gap-1">
             {NAV_ITEMS.map((item) => {
               const active = route === item.id;
               return (
@@ -131,9 +131,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   title={item.label}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => navigate(item.id)}
-                  className={`sidebar-nav-link flex items-center gap-2.5 ${
-                    sidebarCollapsed ? 'px-3 lg:px-0 lg:justify-center' : 'px-3'
-                  } py-2 rounded-md font-label text-label-md transition-all shrink-0 whitespace-nowrap text-left cursor-pointer ${
+                  className={`sidebar-nav-link flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-0.5 lg:gap-2.5 min-w-0 ${
+                    sidebarCollapsed ? 'px-1 lg:px-0 lg:justify-center' : 'px-1 lg:px-3'
+                  } py-1.5 lg:py-2 rounded-md font-label text-[10px] leading-[13px] lg:text-label-md transition-all whitespace-nowrap text-center lg:text-left cursor-pointer ${
                     active
                       ? 'bg-surface border border-line text-ink font-semibold shadow-[0_1px_2px_rgba(20,20,23,0.06)]'
                       : 'text-ink-muted hover:bg-surface-muted hover:text-ink border border-transparent'

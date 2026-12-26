@@ -264,22 +264,24 @@ def run_demand_forecasting(
         active_m = int((local_y > 0).sum())
         total_qty = float(np.sum(local_y))
 
-        # Determine validation length strictly chronologically
-        if L >= 10:
-            val_len = 4
+        # Chronological 3-way split: train -> validation (model selection) -> held-out test (reported MAE)
+        if L >= 12:
+            val_len, test_len = 3, 2
+        elif L >= 8:
+            val_len, test_len = 2, 2
         elif L >= 6:
-            val_len = min(3, L - 3)
+            val_len, test_len = 2, 1
         elif L >= 4:
-            val_len = L - 3
+            val_len, test_len = 1, 1
         else:
-            val_len = 0
+            val_len, test_len = 0, 0
 
-        eligible = bool(L >= 4 and active_m >= 3 and val_len >= 1)
+        eligible = bool(L >= 4 and active_m >= 3 and val_len >= 1 and test_len >= 1)
         reason = None
         if not eligible:
             reason = (
                 f'Insufficient historical data ({active_m} active sale month(s) over {L}-month span; '
-                f'minimum 3 active months and 4-month span required for chronological validation).'
+                f'minimum 3 active months and 4-month span required for chronological validation and test evaluation).'
             )
 
         zero_share = float(np.mean(local_y == 0))
@@ -300,6 +302,7 @@ def run_demand_forecasting(
             'first_g': first_g,
             'local_y': local_y,
             'val_len': val_len,
+            'test_len': test_len,
             'zero_share': round(zero_share, 3),
             'adi': round(adi, 2),
             'is_intermittent': is_intermittent,
@@ -317,8 +320,8 @@ def run_demand_forecasting(
         if info['eligible'] and info['span_months'] >= 6 and info['active_months'] >= 4
     )
     if xgb_candidates and T >= 7:
-        max_val_len = max(sku_info[pid]['val_len'] for pid in xgb_candidates)
-        val_cutoffs = list(range(max(4, T - max_val_len), T))
+        max_eval_len = max(sku_info[pid]['val_len'] + sku_info[pid]['test_len'] for pid in xgb_candidates)
+        val_cutoffs = list(range(max(4, T - max_eval_len), T))
 
         def _fit_and_predict_pooled(cutoff_g: int, target_pids: list[int], pred_g: int) -> dict[int, float]:
             X_train: list[list[float]] = []
@@ -365,11 +368,12 @@ def run_demand_forecasting(
             preds_arr = model.predict(np.asarray(X_pred, dtype=float))
             return {pid: max(0.0, float(val)) for pid, val in zip(pred_pids, preds_arr)}
 
-        # Chronological expanding validation folds for pooled XGBoost
+        # Chronological expanding folds across validation & test periods for pooled XGBoost
         for cutoff in val_cutoffs:
             fold_targets = [
                 pid for pid in xgb_candidates
-                if cutoff >= (T - sku_info[pid]['val_len']) and cutoff >= (sku_info[pid]['first_g'] + 4)
+                if cutoff >= (T - sku_info[pid]['val_len'] - sku_info[pid]['test_len'])
+                and cutoff >= (sku_info[pid]['first_g'] + 4)
             ]
             if not fold_targets:
                 continue
@@ -416,79 +420,114 @@ def run_demand_forecasting(
         local_y = info['local_y']
         L = info['span_months']
         val_len = info['val_len']
+        test_len = info['test_len']
         fg = info['first_g']
-        split_idx = L - val_len
-        train_prefix = local_y[:split_idx]
-        val_actuals = local_y[split_idx:]
-        fold_local_indices = list(range(split_idx, L))
-        fold_global_indices = [fg + lt for lt in fold_local_indices]
+        val_start = L - val_len - test_len
+        test_start = L - test_len
+
+        val_train_prefix = local_y[:val_start]
+        val_actuals = local_y[val_start:test_start]
+        val_local_indices = list(range(val_start, test_start))
+        val_global_indices = [fg + lt for lt in val_local_indices]
+
+        test_train_prefix = local_y[:test_start]
+        test_actuals = local_y[test_start:]
+        test_local_indices = list(range(test_start, L))
+        test_global_indices = [fg + lt for lt in test_local_indices]
 
         candidate_results: list[dict[str, Any]] = []
 
         # 1. Naive Forecast
-        naive_vals = np.array([_predict_naive(local_y[:lt]) for lt in fold_local_indices], dtype=float)
-        naive_m = _compute_metrics(val_actuals, naive_vals, train_prefix)
+        naive_sel_vals = np.array([_predict_naive(local_y[:lt]) for lt in val_local_indices], dtype=float)
+        naive_test_vals = np.array([_predict_naive(local_y[:lt]) for lt in test_local_indices], dtype=float)
+        naive_sel_m = _compute_metrics(val_actuals, naive_sel_vals, val_train_prefix)
+        naive_test_m = _compute_metrics(test_actuals, naive_test_vals, test_train_prefix)
         candidate_results.append({
             'model_name': 'Naive',
-            **naive_m,
+            **naive_test_m,
+            'selection_mae': naive_sel_m['mae'],
+            'selection_rmse': naive_sel_m['rmse'],
             'next_pred': _predict_naive(local_y),
             'note': 'Baseline last-observed monthly demand',
         })
 
         # 2. Moving Average
-        ma_vals = np.array([_predict_moving_average(local_y[:lt], window=3) for lt in fold_local_indices], dtype=float)
-        ma_m = _compute_metrics(val_actuals, ma_vals, train_prefix)
+        ma_sel_vals = np.array([_predict_moving_average(local_y[:lt], window=3) for lt in val_local_indices], dtype=float)
+        ma_test_vals = np.array([_predict_moving_average(local_y[:lt], window=3) for lt in test_local_indices], dtype=float)
+        ma_sel_m = _compute_metrics(val_actuals, ma_sel_vals, val_train_prefix)
+        ma_test_m = _compute_metrics(test_actuals, ma_test_vals, test_train_prefix)
         candidate_results.append({
             'model_name': 'Moving Average',
-            **ma_m,
+            **ma_test_m,
+            'selection_mae': ma_sel_m['mae'],
+            'selection_rmse': ma_sel_m['rmse'],
             'next_pred': _predict_moving_average(local_y, window=3),
             'note': f'Trailing {min(3, len(local_y))}-month moving average',
         })
 
         # 3. Holt-Winters Exponential Smoothing (only with sufficient history & variance)
-        if L >= 10 and info['active_months'] >= 6 and float(np.std(train_prefix)) > 1e-9:
-            hw_vals: list[float] = []
+        if L >= 12 and info['active_months'] >= 6 and float(np.std(val_train_prefix)) > 1e-9:
+            hw_sel_vals: list[float] = []
+            hw_test_vals: list[float] = []
             hw_ok = True
-            for lt in fold_local_indices:
+            for lt in val_local_indices:
                 p_hw, _ = _predict_holt_winters(local_y[:lt])
                 if p_hw is None:
                     hw_ok = False
                     break
-                hw_vals.append(p_hw)
+                hw_sel_vals.append(p_hw)
+            if hw_ok:
+                for lt in test_local_indices:
+                    p_hw, _ = _predict_holt_winters(local_y[:lt])
+                    if p_hw is None:
+                        hw_ok = False
+                        break
+                    hw_test_vals.append(p_hw)
             next_hw, hw_variant = _predict_holt_winters(local_y) if hw_ok else (None, None)
             if hw_ok and next_hw is not None:
-                hw_m = _compute_metrics(val_actuals, np.asarray(hw_vals, dtype=float), train_prefix)
+                hw_sel_m = _compute_metrics(val_actuals, np.asarray(hw_sel_vals, dtype=float), val_train_prefix)
+                hw_test_m = _compute_metrics(test_actuals, np.asarray(hw_test_vals, dtype=float), test_train_prefix)
                 candidate_results.append({
                     'model_name': 'Holt-Winters',
-                    **hw_m,
+                    **hw_test_m,
+                    'selection_mae': hw_sel_m['mae'],
+                    'selection_rmse': hw_sel_m['rmse'],
                     'next_pred': next_hw,
                     'note': 'Seasonal additive (12m)' if hw_variant == 'additive_seasonal_12' else 'Damped additive trend (no full 24m seasonal cycle in fold)',
                 })
 
-        # 4. XGBoost Regressor (pooled; eligible only if all validation folds & final pred exist)
+        # 4. XGBoost Regressor (pooled; eligible only if all validation, test & final preds exist)
         if pid in xgb_candidates and pid in xgb_next_preds:
-            if all((pid, gt) in xgb_val_preds for gt in fold_global_indices):
-                xgb_vals = np.array([xgb_val_preds[(pid, gt)] for gt in fold_global_indices], dtype=float)
-                xgb_m = _compute_metrics(val_actuals, xgb_vals, train_prefix)
+            if all((pid, gt) in xgb_val_preds for gt in val_global_indices + test_global_indices):
+                xgb_sel_vals = np.array([xgb_val_preds[(pid, gt)] for gt in val_global_indices], dtype=float)
+                xgb_test_vals = np.array([xgb_val_preds[(pid, gt)] for gt in test_global_indices], dtype=float)
+                xgb_sel_m = _compute_metrics(val_actuals, xgb_sel_vals, val_train_prefix)
+                xgb_test_m = _compute_metrics(test_actuals, xgb_test_vals, test_train_prefix)
                 candidate_results.append({
                     'model_name': 'XGBoost',
-                    **xgb_m,
+                    **xgb_test_m,
+                    'selection_mae': xgb_sel_m['mae'],
+                    'selection_rmse': xgb_sel_m['rmse'],
                     'next_pred': xgb_next_preds[pid],
                     'note': 'Pooled XGBoost with lag, rolling, and seasonal calendar features',
                 })
 
         # 5. Croston / SBA (strictly only for intermittent demand)
         if info['is_intermittent'] and L >= 5:
-            cr_vals = np.array([_predict_croston_sba(local_y[:lt], alpha=0.15) for lt in fold_local_indices], dtype=float)
-            cr_m = _compute_metrics(val_actuals, cr_vals, train_prefix)
+            cr_sel_vals = np.array([_predict_croston_sba(local_y[:lt], alpha=0.15) for lt in val_local_indices], dtype=float)
+            cr_test_vals = np.array([_predict_croston_sba(local_y[:lt], alpha=0.15) for lt in test_local_indices], dtype=float)
+            cr_sel_m = _compute_metrics(val_actuals, cr_sel_vals, val_train_prefix)
+            cr_test_m = _compute_metrics(test_actuals, cr_test_vals, test_train_prefix)
             candidate_results.append({
                 'model_name': 'Croston/SBA',
-                **cr_m,
+                **cr_test_m,
+                'selection_mae': cr_sel_m['mae'],
+                'selection_rmse': cr_sel_m['rmse'],
                 'next_pred': _predict_croston_sba(local_y, alpha=0.15),
                 'note': f'Syntetos-Boylan Approximation (ADI={info["adi"]}, zero_share={info["zero_share"]:.0%})',
             })
 
-        # Record metrics for all evaluated candidates for comparison & DB persistence
+        # Record held-out test metrics for all evaluated candidates (separate from validation selection!)
         for cand in candidate_results:
             m_name = cand['model_name']
             all_metrics.append({
@@ -499,19 +538,20 @@ def run_demand_forecasting(
                 'rmse': cand['rmse'],
                 'mase': cand['mase'],
                 'mape': cand['mape'],
+                'selection_mae': cand.get('selection_mae'),
                 'note': cand['note'],
                 'predicted_quantity': round(float(cand['next_pred']), 2),
             })
             if cand['mae'] is not None and cand['rmse'] is not None:
                 model_eval_stats[m_name].append((float(cand['mae']), float(cand['rmse']), cand['mase']))
 
-        # Select lowest validation MAE (tie-breaker: lowest RMSE, then simpler baseline rank)
-        valid_cands = [c for c in candidate_results if c['mae'] is not None]
+        # Select model strictly on validation folds (separate from reported held-out test MAE!)
+        valid_cands = [c for c in candidate_results if c.get('selection_mae') is not None]
         winner = min(
             valid_cands,
             key=lambda c: (
-                float(c['mae']),
-                float(c['rmse']) if c['rmse'] is not None else float('inf'),
+                float(c['selection_mae']),
+                float(c['selection_rmse']) if c.get('selection_rmse') is not None else float('inf'),
                 SIMPLICITY_RANK.get(c['model_name'], 99),
             ),
         )

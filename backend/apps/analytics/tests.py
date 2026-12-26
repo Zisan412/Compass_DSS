@@ -317,14 +317,48 @@ class AnalyticsAndForecastingTests(APITestCase):
         }])
         res = run_demand_forecasting(pd.DataFrame(rows), prods)
         fc = res['forecasts'][0]
-        # Validation folds are months 9, 10, 11, 12.
-        # Month 12 spike (500) must NOT leak into Naive/MA prediction for Month 12,
-        # so residual on month 12 must be |500 - 10| = 490 -> MAE across 4 folds = 490 / 4 = 122.5
-        self.assertAlmostEqual(fc['validation_mae'], 122.5, places=2)
-        # Winner must match the minimum validation MAE among evaluated metrics
-        sku_metrics = [m for m in res['metrics'] if m['product_id'] == 101 and m['mae'] is not None]
-        min_mae = min(m['mae'] for m in sku_metrics)
-        self.assertEqual(fc['validation_mae'], min_mae)
+        # Months 8..10 are validation (selection_mae=0.0 across flat 10s);
+        # months 11..12 are the separate held-out test period where month 12 jumps to 500
+        # without leaking into Naive/MA prediction (|500 - 10| / 2 test months = 245.0).
+        self.assertAlmostEqual(fc['validation_mae'], 245.0, places=2)
+        sku_metrics = [m for m in res['metrics'] if m['product_id'] == 101 and m.get('selection_mae') is not None]
+        self.assertTrue(all(m['selection_mae'] == 0.0 for m in sku_metrics))
+        winner_metric = next(m for m in sku_metrics if m['model_name'] == fc['model_name'])
+        self.assertEqual(fc['validation_mae'], winner_metric['mae'])
+
+        # Verify selection happens strictly on validation slice, independent of held-out test error
+        # SKU with 8 months: [10,10,10,10, 10,10 (val: Naive=0.0, MA=0.0 -> picks Naive), 50,10 (test: Naive=40.0 > MA=26.67)]
+        dates8 = [date(2024, m, 10) for m in range(1, 9)]
+        qty8 = [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 50.0, 10.0]
+        rows8 = [
+            {
+                'sales_id': i + 1,
+                'product_id': 202,
+                'sale_date': pd.Timestamp(dt),
+                'quantity': q,
+                'selling_rate': 100.0,
+                'sales_value': q * 100.0,
+            }
+            for i, (dt, q) in enumerate(zip(dates8, qty8))
+        ]
+        prods8 = pd.DataFrame([{
+            'product_id': 202,
+            'product_code': 'SPLIT-8',
+            'product_name': 'Separate Split SKU',
+            'category': 'Tyres',
+            'unit': 'pc',
+            'is_active': True,
+        }])
+        res8 = run_demand_forecasting(pd.DataFrame(rows8), prods8)
+        fc8 = res8['forecasts'][0]
+        m8 = {m['model_name']: m for m in res8['metrics'] if m['product_id'] == 202}
+        # Validation slice picks Naive (selection_mae=0.0), while separate test MAE reports Naive=40.0 vs MA=26.6667
+        self.assertEqual(fc8['model_name'], 'Naive')
+        self.assertEqual(m8['Naive']['selection_mae'], 0.0)
+        self.assertAlmostEqual(m8['Naive']['mae'], 40.0, places=4)
+        self.assertAlmostEqual(m8['Moving Average']['mae'], 26.6667, places=4)
+        self.assertGreater(m8['Naive']['mae'], m8['Moving Average']['mae'])
+        self.assertAlmostEqual(fc8['validation_mae'], m8['Naive']['mae'], places=4)
 
     def test_3_api_auth_isolation_pending_rejection_and_date_gap_warning(self):
         # Unauthenticated rejection

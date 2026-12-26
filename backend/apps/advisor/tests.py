@@ -395,16 +395,8 @@ class AdvisorTests(APITestCase):
 
         conv_id = self.client.post(reverse('advisor-conversations'), {}, format='json').json()['conversation']['conversation_id']
 
-        def mock_expl_post(url, json=None, timeout=None):
-            return FakeResponse(200, {
-                'model': 'qwen3:4b',
-                'total_duration': 500000000,
-                'eval_count': 20,
-                'message': {
-                    'role': 'assistant',
-                    'content': 'These results reflect your latest stock snapshot. Review the priority rows first. (15 words)',
-                },
-            })
+        def unexpected_ollama_call(url, json=None, timeout=None):
+            raise AssertionError('Ollama must not be called for deterministic suggested questions')
 
         questions_and_checks = [
             ('What should I order today?', ['Draft Reorder Plan', 'CEAT MILAZE X5', '₹55,200', 'Check stock']),
@@ -412,7 +404,7 @@ class AdvisorTests(APITestCase):
             ('What is not selling?', ['Slow-Moving, Dead & Unsold Stock', '₹1.50 L', 'OLD DEAD TUBE']),
             ('Which products earn the most?', ['Top Products by Revenue', 'CEAT MILAZE X5', '₹3.60 L']),
         ]
-        with patch('apps.advisor.services.ollama_client.requests.post', side_effect=mock_expl_post):
+        with patch('apps.advisor.services.ollama_client.requests.post', side_effect=unexpected_ollama_call) as mock_post:
             for question, expected_tokens in questions_and_checks:
                 r = self.client.post(
                     reverse('advisor-send-message', kwargs={'conversation_id': conv_id}),
@@ -420,10 +412,11 @@ class AdvisorTests(APITestCase):
                     format='json',
                 )
                 self.assertEqual(r.status_code, status.HTTP_201_CREATED, question)
+                self.assertFalse(mock_post.called, question)
                 txt = r.json()['assistant_message']['message_text']
                 self.assertNotIn('*', txt, question)
                 self.assertNotIn('is_draft_only', txt, question)
                 self.assertNotIn('snapshot_date', txt, question)
-                self.assertNotIn('15 words', txt, question)
+                self.assertNotIn('These results reflect', txt, question)
                 for tok in expected_tokens:
                     self.assertIn(tok, txt, f'{question} missing {tok!r} in:\n{txt}')

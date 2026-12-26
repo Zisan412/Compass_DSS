@@ -192,41 +192,31 @@ class SendMessageView(APIView):
             analysis_id=analysis_id,
         )
         suggested_report = business_context.pop('_suggested_report', None)
-        ollama_messages = build_advisor_messages(
-            business_context,
-            recent_history,
-            question,
-            explanation_only_facts=suggested_report['facts'] if suggested_report else None,
-        )
-
-        try:
-            llm_result = chat_with_ollama(ollama_messages)
-        except OllamaServiceError as exc:
-            return Response(
-                {
-                    'detail': str(exc),
-                    'error_code': exc.code,
-                },
-                status=exc.status_code,
-            )
-
-        clean_model_text = sanitize_advisor_reply(llm_result['content'])
         if suggested_report is not None:
-            # Strip any accidental tables/headings from Qwen so Python's verified table stays authoritative
-            plain_lines = [
-                ln.strip()
-                for ln in clean_model_text.splitlines()
-                if ln.strip() and '|' not in ln and not ln.strip().startswith('#')
-            ]
-            explanation = ' '.join(plain_lines).strip()
-            combined = (
-                f"{suggested_report['markdown']}\n\n{explanation}"
-                if explanation
-                else suggested_report['markdown']
-            )
-            final_reply = sanitize_advisor_reply(combined)
+            final_reply = sanitize_advisor_reply(suggested_report['markdown'])
+            reply_model = 'compass-python'
+            reply_duration_ms = 0.0
         else:
-            final_reply = clean_model_text
+            ollama_messages = build_advisor_messages(
+                business_context,
+                recent_history,
+                question,
+            )
+
+            try:
+                llm_result = chat_with_ollama(ollama_messages)
+            except OllamaServiceError as exc:
+                return Response(
+                    {
+                        'detail': str(exc),
+                        'error_code': exc.code,
+                    },
+                    status=exc.status_code,
+                )
+
+            final_reply = sanitize_advisor_reply(llm_result['content'])
+            reply_model = llm_result['model']
+            reply_duration_ms = llm_result.get('total_duration_ms')
 
         with transaction.atomic():
             user_msg = ChatMessage.objects.create(
@@ -255,8 +245,8 @@ class SendMessageView(APIView):
                 'user_message': ChatMessageSerializer(user_msg).data,
                 'assistant_message': ChatMessageSerializer(assistant_msg).data,
                 'meta': {
-                    'model': llm_result['model'],
-                    'duration_ms': llm_result.get('total_duration_ms'),
+                    'model': reply_model,
+                    'duration_ms': reply_duration_ms,
                     'analysis_available': business_context.get('analysis_available', False),
                     'analysis_id': business_context.get('metadata', {}).get('analysis_id'),
                     'snapshot_date': business_context.get('metadata', {}).get('stock_snapshot_date'),
