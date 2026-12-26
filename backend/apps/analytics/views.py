@@ -13,7 +13,12 @@ from apps.analytics.services.analysis_service import (
     execute_analytics_and_forecasting,
     load_analysis_report,
 )
-from apps.analytics.services.analytics_engine import compute_stock_ageing
+from apps.analytics.services.analytics_engine import (
+    _finite_stock_value,
+    compute_stock_ageing,
+    query_movement_products,
+    query_stock_ageing_products,
+)
 from apps.analytics.services.data_loader import AnalyticsInputError
 from apps.analytics.services.forecasting_engine import ALLOWED_MODELS
 from apps.inventory.models import Product
@@ -137,6 +142,21 @@ class LatestAnalyticsSummaryView(APIView):
 
         report = load_analysis_report(run)
         fc = report.get('forecasting', {})
+        summary = dict(report['summary'])
+        if 'movement_values' not in summary:
+            mv_vals = {
+                'FAST_MOVING': 0.0,
+                'MEDIUM_MOVING': 0.0,
+                'SLOW_MOVING': 0.0,
+                'NON_MOVING': 0.0,
+            }
+            for prod in report.get('products') or []:
+                mv_cls = prod.get('movement_class')
+                if mv_cls in mv_vals:
+                    sv = _finite_stock_value(prod)
+                    if sv is not None:
+                        mv_vals[mv_cls] += sv
+            summary['movement_values'] = {k: round(v, 2) for k, v in mv_vals.items()}
         return Response({
             'has_analysis': True,
             'analysis_id': report['analysis_id'],
@@ -145,7 +165,7 @@ class LatestAnalyticsSummaryView(APIView):
             'completed_at': report.get('completed_at'),
             'batches': report.get('batches', {}),
             'warnings': report.get('warnings', []),
-            'summary': report['summary'],
+            'summary': summary,
             'monthly_trends': report['monthly_trends'],
             'categories': report['categories'],
             'highlights': report['highlights'],
@@ -366,6 +386,129 @@ class StockAgeingView(APIView):
             'has_analysis': True,
             'analysis_id': run.analysis_id,
             **ageing,
+        })
+
+
+class StockAgeingProductsView(APIView):
+    """GET /api/analytics/stock-ageing/products/ — paginated positive-stock products for an ageing bar."""
+
+    permission_classes = [IsAuthenticated]
+
+    VALID_BUCKETS = ('d0_30', 'd31_60', 'd61_90', 'd90_plus')
+
+    def get(self, request):
+        business = _get_user_business(request)
+        if business is None:
+            return Response({'detail': 'Authenticated user has no associated business.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        bucket = (request.query_params.get('bucket') or '').strip()
+        if bucket not in self.VALID_BUCKETS:
+            return Response(
+                {'detail': 'bucket must be one of: d0_30, d31_60, d61_90, d90_plus.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            page = max(1, int(request.query_params.get('page', '1')))
+        except ValueError:
+            page = 1
+        try:
+            page_size = max(1, min(100, int(request.query_params.get('page_size', '20'))))
+        except ValueError:
+            page_size = 20
+        search = (request.query_params.get('search') or '').strip()
+
+        try:
+            run = _get_target_run(business, request.query_params.get('analysis_id'))
+        except AnalyticsInputError as exc:
+            return Response({'detail': str(exc)}, status=exc.status_code)
+
+        if run is None:
+            return Response({
+                'has_analysis': False,
+                'has_stock_snapshot': False,
+                'analysis_id': None,
+                'snapshot_date': None,
+                'bucket': bucket,
+                'label': bucket,
+                'group_total_count': 0,
+                'group_total_value': 0.0,
+                'missing_value_count': 0,
+                'total': 0,
+                'filtered_value': 0.0,
+                'page': 1,
+                'page_size': page_size,
+                'total_pages': 1,
+                'products': [],
+            })
+
+        report = load_analysis_report(run)
+        result = query_stock_ageing_products(report, bucket, search=search, page=page, page_size=page_size)
+        return Response({
+            'has_analysis': True,
+            'analysis_id': run.analysis_id,
+            **result,
+        })
+
+
+class MovementProductsView(APIView):
+    """GET /api/analytics/movement/products/ — paginated products for a Product Movement slice."""
+
+    permission_classes = [IsAuthenticated]
+
+    VALID_MOVEMENTS = ('FAST_MOVING', 'MEDIUM_MOVING', 'SLOW_MOVING', 'NON_MOVING')
+
+    def get(self, request):
+        business = _get_user_business(request)
+        if business is None:
+            return Response({'detail': 'Authenticated user has no associated business.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        movement = (request.query_params.get('movement') or '').strip().upper()
+        if movement not in self.VALID_MOVEMENTS:
+            return Response(
+                {'detail': 'movement must be one of: FAST_MOVING, MEDIUM_MOVING, SLOW_MOVING, NON_MOVING.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            page = max(1, int(request.query_params.get('page', '1')))
+        except ValueError:
+            page = 1
+        try:
+            page_size = max(1, min(100, int(request.query_params.get('page_size', '20'))))
+        except ValueError:
+            page_size = 20
+        search = (request.query_params.get('search') or '').strip()
+
+        try:
+            run = _get_target_run(business, request.query_params.get('analysis_id'))
+        except AnalyticsInputError as exc:
+            return Response({'detail': str(exc)}, status=exc.status_code)
+
+        if run is None:
+            return Response({
+                'has_analysis': False,
+                'analysis_id': None,
+                'snapshot_date': None,
+                'movement': movement,
+                'label': movement,
+                'group_total_count': 0,
+                'group_total_value': 0.0,
+                'missing_value_count': 0,
+                'total': 0,
+                'filtered_value': 0.0,
+                'page': 1,
+                'page_size': page_size,
+                'total_pages': 1,
+                'products': [],
+            })
+
+        report = load_analysis_report(run)
+        result = query_movement_products(report, movement, search=search, page=page, page_size=page_size)
+        return Response({
+            'has_analysis': True,
+            'analysis_id': run.analysis_id,
+            **result,
         })
 
 

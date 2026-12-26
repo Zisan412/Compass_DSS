@@ -22,6 +22,12 @@ export interface AnalyticsSummaryData {
     SLOW_MOVING: number;
     NON_MOVING: number;
   };
+  movement_values?: {
+    FAST_MOVING: number;
+    MEDIUM_MOVING: number;
+    SLOW_MOVING: number;
+    NON_MOVING: number;
+  };
   stock_snapshot_date: string | null;
   stock_products_count: number;
   total_stock_units: number;
@@ -341,6 +347,77 @@ export interface StockAgeingResponse {
   total_missing_value: number;
   has_any_value: boolean;
   buckets: StockAgeingBucketData[];
+}
+
+export interface ChartProductDrilldownItem {
+  product_id: number;
+  product_code: string | null;
+  product_name: string;
+  category: string | null;
+  unit: string | null;
+  current_stock: number | null;
+  stock_value: number | null;
+  last_sale_date: string | null;
+  days_since_last_sale?: number | null;
+  is_never_sold?: boolean;
+  movement_class?: string | null;
+}
+
+export interface ChartProductDrilldownResponse {
+  has_analysis: boolean;
+  has_stock_snapshot?: boolean;
+  analysis_id: number | null;
+  snapshot_date: string | null;
+  bucket?: string;
+  movement?: string;
+  label: string;
+  group_total_count: number;
+  group_total_value: number;
+  missing_value_count: number;
+  total: number;
+  filtered_value: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  products: ChartProductDrilldownItem[];
+}
+
+export function getStockAgeingProductsApi(params: {
+  bucket: 'd0_30' | 'd31_60' | 'd61_90' | 'd90_plus';
+  search?: string;
+  page?: number;
+  page_size?: number;
+  analysis_id?: number;
+}): Promise<ChartProductDrilldownResponse> {
+  const sp = new URLSearchParams();
+  sp.set('bucket', params.bucket);
+  if (params.search?.trim()) sp.set('search', params.search.trim());
+  sp.set('page', String(params.page ?? 1));
+  sp.set('page_size', String(params.page_size ?? 20));
+  if (params.analysis_id) sp.set('analysis_id', String(params.analysis_id));
+  return apiRequest<ChartProductDrilldownResponse>(`/api/analytics/stock-ageing/products/?${sp.toString()}`, {
+    method: 'GET',
+    auth: true,
+  });
+}
+
+export function getMovementProductsApi(params: {
+  movement: 'FAST_MOVING' | 'MEDIUM_MOVING' | 'SLOW_MOVING' | 'NON_MOVING';
+  search?: string;
+  page?: number;
+  page_size?: number;
+  analysis_id?: number;
+}): Promise<ChartProductDrilldownResponse> {
+  const sp = new URLSearchParams();
+  sp.set('movement', params.movement);
+  if (params.search?.trim()) sp.set('search', params.search.trim());
+  sp.set('page', String(params.page ?? 1));
+  sp.set('page_size', String(params.page_size ?? 20));
+  if (params.analysis_id) sp.set('analysis_id', String(params.analysis_id));
+  return apiRequest<ChartProductDrilldownResponse>(`/api/analytics/movement/products/?${sp.toString()}`, {
+    method: 'GET',
+    auth: true,
+  });
 }
 
 export function getInventorySummaryApi(analysisId?: number): Promise<{

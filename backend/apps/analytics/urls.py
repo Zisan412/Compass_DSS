@@ -29,11 +29,13 @@ from apps.analytics.views import (
     InventorySummaryView,
     LatestAnalyticsSummaryView,
     ModelSummaryComparisonView,
+    MovementProductsView,
     ProductModelComparisonView,
     ProductPerformanceView,
     PurchaseTrendsView,
     RunAnalyticsView,
     SalesTrendsView,
+    StockAgeingProductsView,
     StockAgeingView,
 )
 
@@ -46,6 +48,8 @@ urlpatterns = [
     path('products/', ProductPerformanceView.as_view(), name='analytics-products'),
     path('inventory-summary/', InventorySummaryView.as_view(), name='analytics-inventory-summary'),
     path('stock-ageing/', StockAgeingView.as_view(), name='analytics-stock-ageing'),
+    path('stock-ageing/products/', StockAgeingProductsView.as_view(), name='analytics-stock-ageing-products'),
+    path('movement/products/', MovementProductsView.as_view(), name='analytics-movement-products'),
     path('forecasts/', DemandForecastListView.as_view(), name='analytics-forecasts'),
     path(
         'forecasts/<int:product_id>/comparison/',

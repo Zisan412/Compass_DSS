@@ -24,11 +24,13 @@ import {
   getProductPerformanceApi,
   getReorderSummaryApi,
   getStockAgeingApi,
+  getStockAgeingProductsApi,
   runAnalyticsApi,
   runRiskAnalysisApi,
 } from '../api/analytics';
 import { getStoredTokens } from '../api/client';
 import { AnimatedNumber } from '../components/AnimatedNumber';
+import { ChartProductsModal } from '../components/ChartProductsModal';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { EditorialSelect, type EditorialSelectOption } from '../components/EditorialSelect';
 import { useCompass } from '../context/CompassContext';
@@ -357,6 +359,7 @@ export const InsightsPage: React.FC = () => {
   const [period, setPeriod] = useState<PeriodKey>('6m');
   const [showAllTop, setShowAllTop] = useState(false);
   const [hoveredStuckIdx, setHoveredStuckIdx] = useState<number | null>(null);
+  const [stuckPopupBucket, setStuckPopupBucket] = useState<StockAgingBucket | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
   const [allowLoadAnimation, setAllowLoadAnimation] = useState(() => !prefersReducedMotion);
   const animTimerRef = useRef<number | null>(null);
@@ -935,6 +938,8 @@ export const InsightsPage: React.FC = () => {
       const r = Math.min(3, width / 2, height);
       const d = `M ${x},${y + height} L ${x},${y + r} Q ${x},${y} ${x + r},${y} L ${x + width - r},${y} Q ${x + width},${y} ${x + width},${y + r} L ${x + width},${y + height} Z`;
       const isDimmed = hoveredStuckIdx !== null && hoveredStuckIdx !== index;
+      const bucket = stuckStockData[index];
+      const clickable = Boolean(bucket && bucket.count > 0);
       return (
         <path
           d={d}
@@ -943,11 +948,17 @@ export const InsightsPage: React.FC = () => {
           style={{
             animationDelay: `${index * 65}ms`,
             opacity: isDimmed ? 0.72 : 1,
+            cursor: clickable ? 'pointer' : 'default',
+          }}
+          onClick={() => {
+            if (bucket && bucket.count > 0) {
+              setStuckPopupBucket(bucket);
+            }
           }}
         />
       );
     },
-    [chartAnimActive, hoveredStuckIdx],
+    [chartAnimActive, hoveredStuckIdx, stuckStockData],
   );
   useEffect(() => {
     if (!analytics?.has_analysis || loading) return;
@@ -1710,11 +1721,18 @@ export const InsightsPage: React.FC = () => {
                   label={renderStuckColumnLabel}
                   shape={renderStuckBarShape}
                   isAnimationActive={false}
+                  cursor="pointer"
+                  onClick={(_data, idx) => {
+                    const row = stuckStockData[idx];
+                    if (row && row.count > 0) {
+                      setStuckPopupBucket(row);
+                    }
+                  }}
                   onMouseEnter={(_data, idx) => setHoveredStuckIdx(idx)}
                   onMouseLeave={() => setHoveredStuckIdx(null)}
                 >
                   {stuckStockData.map((entry) => (
-                    <Cell key={entry.key} fill={entry.color} />
+                    <Cell key={entry.key} fill={entry.color} cursor="pointer" />
                   ))}
                 </Bar>
               </BarChart>
@@ -1722,6 +1740,28 @@ export const InsightsPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      <ChartProductsModal
+        open={stuckPopupBucket !== null}
+        title={stuckPopupBucket ? `Stuck Stock — ${stuckPopupBucket.label}` : ''}
+        subtitle={
+          stockAsOfDate
+            ? `Positive stock grouped relative to ${stockAsOfDate}`
+            : 'Positive stock products by days since last sale'
+        }
+        expectedCount={stuckPopupBucket?.count}
+        expectedValue={stuckPopupBucket?.value ?? null}
+        onClose={() => setStuckPopupBucket(null)}
+        fetchPage={({ search, page, pageSize }) =>
+          getStockAgeingProductsApi({
+            bucket: stuckPopupBucket!.key,
+            search,
+            page,
+            page_size: pageSize,
+            analysis_id: analytics?.analysis_id ?? undefined,
+          })
+        }
+      />
 
       <ChartTooltip data={chartTooltip} />
     </div>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   type ExcessStockItem,
   type LatestAnalyticsResponse,
@@ -325,6 +326,7 @@ export const RecommendationsPage: React.FC = () => {
   const [qtyOverrides, setQtyOverrides] = useState<Record<number, number>>({});
 
   const [drawerProductId, setDrawerProductId] = useState<number | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'summary' | 'sales' | 'purchase' | 'stock'>('summary');
   const [drawerHint, setDrawerHint] = useState<DrawerHint | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerRiskDetail, setDrawerRiskDetail] = useState<ProductRiskDetailResponse | null>(null);
@@ -335,6 +337,7 @@ export const RecommendationsPage: React.FC = () => {
     typeof window !== 'undefined' ? window.location.hash : '',
   );
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const drawerBodyRef = useRef<HTMLDivElement | null>(null);
   const handledProductHashRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
 
@@ -1271,9 +1274,13 @@ export const RecommendationsPage: React.FC = () => {
   const openDrawerById = useCallback(
     async (productId: number, hint?: DrawerHint | null) => {
       setDrawerProductId(productId);
+      setDrawerTab('summary');
       setDrawerHint(hint ?? readDrawerHint(productId));
       setDrawerRiskDetail(null);
       setDrawerReorderDetail(null);
+      if (drawerBodyRef.current) {
+        drawerBodyRef.current.scrollTop = 0;
+      }
       const aid = reorderLatest?.analysis_id || riskLatest?.analysis_id || analytics?.analysis_id;
       if (!aid) return;
 
@@ -1306,6 +1313,7 @@ export const RecommendationsPage: React.FC = () => {
   const closeDrawer = useCallback(() => {
     clearDrawerHint();
     setDrawerProductId(null);
+    setDrawerTab('summary');
     setDrawerHint(null);
     setDrawerRiskDetail(null);
     setDrawerReorderDetail(null);
@@ -1313,13 +1321,29 @@ export const RecommendationsPage: React.FC = () => {
 
   useEffect(() => {
     if (drawerProductId === null) return;
-    drawerCloseRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    if (drawerBodyRef.current) {
+      drawerBodyRef.current.scrollTop = 0;
+    }
+    drawerCloseRef.current?.focus({ preventScroll: true });
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDrawer();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDrawer();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [drawerProductId, closeDrawer]);
+
+  useEffect(() => {
+    if (drawerProductId === null || !drawerBodyRef.current) return;
+    drawerBodyRef.current.scrollTop = 0;
+  }, [drawerProductId, drawerTab]);
 
   const hasAnyAnalysis = Boolean(
     analytics?.has_analysis || riskLatest?.has_risk_analysis || reorderLatest?.has_reorder_analysis,
@@ -2467,7 +2491,7 @@ export const RecommendationsPage: React.FC = () => {
         </section>
       )}
 
-      {/* Product Detail Slide-Over Drawer (short and clean) */}
+      {/* Product Detail Centered Popup (~640px wide, max 85% viewport height) */}
       {drawerProductId !== null && drawerRow && (() => {
         const rec = drawerReorderDetail?.recommendation || drawerRow.reorderItem;
         const isToOrderItem = drawerRow.needsReorder && !drawerRow.isNegativeStock;
@@ -2509,28 +2533,94 @@ export const RecommendationsPage: React.FC = () => {
         const lastPurchaseDate = matchedSupplierOpt?.last_purchase_date || rec?.rate_date || null;
 
         const orderQty = getEffectiveQty(drawerRow);
-        const topSentence =
-          monthlyAvg !== null && Number.isFinite(monthlyAvg)
-            ? `Only ${formatPlainNum(drawerRow.currentStock)} left, sells about ${formatPlainNum(monthlyAvg)} a month. Order ${formatPlainNum(orderQty, true)}.`
-            : `Only ${formatPlainNum(drawerRow.currentStock)} left. Order ${formatPlainNum(orderQty, true)}.`;
+        const estCost =
+          lastPurchaseRate !== null && Number.isFinite(lastPurchaseRate) && orderQty > 0
+            ? orderQty * lastPurchaseRate
+            : rec?.estimated_cost ?? null;
 
-        return (
-          <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={drawerRow.productName}>
+        const plainReasonSentence = drawerRow.isNegativeStock
+          ? `Stock shows ${formatPlainNum(drawerRow.currentStock)}. Verify physical stock count before placing an order.`
+          : isToOrderItem
+            ? monthlyAvg !== null && Number.isFinite(monthlyAvg)
+              ? `Only ${formatPlainNum(drawerRow.currentStock)} left against ~${formatPlainNum(monthlyAvg)}/mo demand — order ${formatPlainNum(orderQty, true)}.`
+              : `Stock (${formatPlainNum(drawerRow.currentStock)}) is at or below reorder level — order ${formatPlainNum(orderQty, true)}.`
+            : drawerRow.deadItem
+              ? `No sales recorded for ${drawerRow.deadItem.days_without_sale ?? 'many'} days while holding ${formatPlainNum(drawerRow.currentStock)} in stock.`
+              : drawerRow.slowItem
+                ? `Low sales velocity (${formatPlainNum(monthlyAvg ?? 0)}/mo) compared to current stock of ${formatPlainNum(drawerRow.currentStock)}.`
+                : drawerRow.excessItem
+                  ? `Current stock of ${formatPlainNum(drawerRow.currentStock)} exceeds expected demand (~${formatPlainNum(drawerRow.excessItem.excess_quantity ?? 0)} excess).`
+                  : 'Review current sales velocity, supplier rate, and available inventory details.';
+
+        const priorityToneClass =
+          drawerRow.isNegativeStock || drawerRow.priorityKey === 'CRITICAL'
+            ? 'bg-danger-soft text-danger border-danger/20'
+            : drawerRow.priorityKey === 'HIGH'
+              ? 'bg-warn-soft text-warn border-warn/20'
+              : drawerRow.priorityKey === 'MEDIUM'
+                ? 'bg-accent-soft text-accent border-accent/20'
+                : 'bg-surface-muted text-ink-muted border-line';
+
+        const priorityBadgeText = drawerRow.isNegativeStock
+          ? 'Check stock'
+          : drawerRow.priorityLabel && drawerRow.priorityLabel !== '—'
+            ? drawerRow.priorityLabel
+            : drawerRow.deadItem
+              ? 'Dead stock'
+              : drawerRow.slowItem
+                ? 'Slow moving'
+                : drawerRow.excessItem
+                  ? 'Excess stock'
+                  : 'Overview';
+
+        const popupTabs: Array<{ id: 'summary' | 'sales' | 'purchase' | 'stock'; label: string }> = [
+          { id: 'summary', label: 'Summary' },
+          { id: 'sales', label: 'Sales' },
+          { id: 'purchase', label: 'Purchase' },
+          { id: 'stock', label: 'Stock' },
+        ];
+
+        return createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-detail-popup-title"
+          >
             <div
-              className="absolute inset-0 bg-ink/25 animate-backdrop-in"
+              className="fixed inset-0 bg-ink/30 backdrop-blur-[2px] animate-backdrop-in"
               onClick={closeDrawer}
+              aria-hidden="true"
             />
-            <aside className="relative z-10 w-full max-w-[440px] h-full bg-surface border-l border-line shadow-xl flex flex-col animate-drawer-in">
-              <header className="px-6 py-4 border-b border-line flex items-center justify-between gap-4">
-                <h2 className="font-display text-[18px] leading-[24px] font-semibold text-ink min-w-0">
-                  {drawerRow.productName}
-                </h2>
+            <div className="relative z-10 w-full max-w-[640px] max-h-[85vh] bg-surface border border-line rounded-xl shadow-drawer flex flex-col overflow-hidden animate-dialog-in">
+              {/* Popup Header: Name, Supplier, Priority, One-line Reason, Close */}
+              <header className="px-5 py-4 border-b border-line flex items-start justify-between gap-3 shrink-0 bg-surface">
+                <div className="min-w-0 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2
+                      id="product-detail-popup-title"
+                      className="font-display text-[18px] leading-[24px] font-semibold text-ink truncate max-w-[460px]"
+                      title={drawerRow.productName}
+                    >
+                      {drawerRow.productName}
+                    </h2>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded border font-label text-label-sm ${priorityToneClass}`}
+                    >
+                      {priorityBadgeText}
+                    </span>
+                  </div>
+                  <div className="font-label text-label-sm text-ink-muted truncate">
+                    Supplier: <span className="text-ink">{purchaseSupplier || 'Not recorded'}</span>
+                  </div>
+                  <p className="font-body text-body-sm text-ink leading-snug">{plainReasonSentence}</p>
+                </div>
                 <button
                   ref={drawerCloseRef}
                   type="button"
                   onClick={closeDrawer}
                   aria-label="Close product details"
-                  className="p-1.5 rounded-md border border-line text-ink-muted hover:text-ink hover:bg-surface-muted shrink-0 cursor-pointer"
+                  className="btn-tactile w-8 h-8 rounded-md border border-line bg-surface text-ink-muted hover:text-ink hover:bg-surface-muted flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                     close
@@ -2538,15 +2628,96 @@ export const RecommendationsPage: React.FC = () => {
                 </button>
               </header>
 
-              <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-6">
+              {/* Tabs */}
+              <nav
+                className="px-5 border-b border-line bg-surface-muted/40 flex items-center gap-1 shrink-0"
+                role="tablist"
+                aria-label="Product details sections"
+              >
+                {popupTabs.map((tab) => {
+                  const active = drawerTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setDrawerTab(tab.id)}
+                      className={`px-3.5 py-2.5 font-label text-label-sm border-b-2 transition-colors cursor-pointer ${
+                        active
+                          ? 'border-accent text-ink'
+                          : 'border-transparent text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              {/* Tab Content Body */}
+              <div ref={drawerBodyRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-4">
                 {drawerLoading && (
                   <div className="font-body text-body-sm text-ink-muted">Loading latest details…</div>
                 )}
 
-                {/* To Order only: one sentence + collapsed plain-word calculation */}
-                {isToOrderItem && (
-                  <section className="flex flex-col gap-3">
-                    <p className="font-body text-body-md text-ink leading-relaxed">{topSentence}</p>
+                {drawerTab === 'summary' && (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="rounded-lg border border-line bg-surface-muted/50 px-3 py-2.5">
+                        <div className="font-body text-[12px] text-ink-subtle">Current stock</div>
+                        <div
+                          className={`font-mono text-[15px] font-semibold tabular-nums mt-0.5 ${
+                            drawerRow.isNegativeStock ? 'text-danger' : 'text-ink'
+                          }`}
+                        >
+                          {drawerRow.currentStock !== null
+                            ? formatQuantity(drawerRow.currentStock, drawerRow.unit || 'units')
+                            : '—'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-line bg-surface-muted/50 px-3 py-2.5">
+                        <div className="font-body text-[12px] text-ink-subtle">
+                          {isToOrderItem ? 'Order qty' : 'Monthly avg'}
+                        </div>
+                        <div className="font-mono text-[15px] font-semibold text-ink tabular-nums mt-0.5">
+                          {isToOrderItem
+                            ? formatPlainNum(orderQty, true)
+                            : monthlyAvg !== null && Number.isFinite(monthlyAvg)
+                              ? formatQuantity(monthlyAvg, drawerRow.unit || 'units')
+                              : '—'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-line bg-surface-muted/50 px-3 py-2.5">
+                        <div className="font-body text-[12px] text-ink-subtle">
+                          {isToOrderItem ? 'Est. order cost' : 'Stock value'}
+                        </div>
+                        <div
+                          className="font-mono text-[15px] font-semibold text-ink tabular-nums mt-0.5"
+                          title={
+                            isToOrderItem && estCost !== null
+                              ? formatExactINR(estCost)
+                              : drawerRow.stockValue !== null
+                                ? formatExactINR(drawerRow.stockValue)
+                                : undefined
+                          }
+                        >
+                          {isToOrderItem
+                            ? estCost !== null
+                              ? formatCompactINR(estCost)
+                              : '—'
+                            : drawerRow.stockValue !== null
+                              ? formatCompactINR(drawerRow.stockValue)
+                              : '—'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-line bg-surface-muted/50 px-3 py-2.5">
+                        <div className="font-body text-[12px] text-ink-subtle">Last rate</div>
+                        <div className="font-mono text-[15px] font-semibold text-ink tabular-nums mt-0.5">
+                          {lastPurchaseRate !== null ? formatExactINR(lastPurchaseRate) : '—'}
+                        </div>
+                      </div>
+                    </div>
 
                     <details className="rounded-md border border-line bg-surface-muted group">
                       <summary className="px-3.5 py-2.5 font-label text-[12px] font-semibold text-ink cursor-pointer list-none flex items-center justify-between gap-2 select-none [&::-webkit-details-marker]:hidden">
@@ -2601,23 +2772,19 @@ export const RecommendationsPage: React.FC = () => {
                           <p>
                             {drawerLoading
                               ? 'Loading calculation…'
-                              : 'Calculation details are unavailable from the API.'}
+                              : 'Reorder calculation details are not available for this product.'}
                           </p>
                         )}
                       </div>
                     </details>
-                  </section>
+                  </>
                 )}
 
-                {/* Sales: monthly average, last sale date */}
-                <section className="flex flex-col gap-2.5">
-                  <h3 className="font-label text-label-sm text-ink-muted border-b border-line pb-1.5">
-                    Sales
-                  </h3>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-body-sm">
+                {drawerTab === 'sales' && (
+                  <dl className="grid grid-cols-2 gap-4 text-body-sm">
                     <div>
-                      <dt className="text-ink-subtle font-body text-[12px]">Monthly average</dt>
-                      <dd className="font-mono text-ink tabular-nums">
+                      <dt className="text-ink-subtle font-body text-[12px]">Monthly average sales</dt>
+                      <dd className="font-mono text-ink tabular-nums mt-0.5">
                         {monthlyAvg !== null && Number.isFinite(monthlyAvg)
                           ? formatQuantity(monthlyAvg, drawerRow.unit || 'units')
                           : '—'}
@@ -2625,48 +2792,79 @@ export const RecommendationsPage: React.FC = () => {
                     </div>
                     <div>
                       <dt className="text-ink-subtle font-body text-[12px]">Last sale date</dt>
-                      <dd className="font-mono text-ink tabular-nums">
+                      <dd className="font-mono text-ink tabular-nums mt-0.5">
                         {formatShortDate(lastSaleDate)}
                       </dd>
                     </div>
-                  </dl>
-                </section>
-
-                {/* Purchase: supplier, last rate, last purchase date */}
-                <section className="flex flex-col gap-2.5">
-                  <h3 className="font-label text-label-sm text-ink-muted border-b border-line pb-1.5">
-                    Purchase
-                  </h3>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-body-sm">
-                    <div className="col-span-2">
-                      <dt className="text-ink-subtle font-body text-[12px]">Supplier</dt>
-                      <dd className="font-body text-ink">{purchaseSupplier || '—'}</dd>
-                    </div>
                     <div>
-                      <dt className="text-ink-subtle font-body text-[12px]">Last rate</dt>
-                      <dd className="font-mono text-ink tabular-nums">
-                        {lastPurchaseRate !== null ? formatExactINR(lastPurchaseRate) : '—'}
+                      <dt className="text-ink-subtle font-body text-[12px]">Total historical sales qty</dt>
+                      <dd className="font-mono text-ink tabular-nums mt-0.5">
+                        {drawerRow.productItem?.sales_quantity !== undefined &&
+                        drawerRow.productItem?.sales_quantity !== null
+                          ? formatQuantity(drawerRow.productItem.sales_quantity, drawerRow.unit || 'units')
+                          : '—'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-ink-subtle font-body text-[12px]">Last purchase date</dt>
-                      <dd className="font-mono text-ink tabular-nums">
-                        {formatShortDate(lastPurchaseDate)}
+                      <dt className="text-ink-subtle font-body text-[12px]">Movement group</dt>
+                      <dd className="font-body text-ink mt-0.5">
+                        {drawerRow.productItem?.movement_class
+                          ? drawerRow.productItem.movement_class.replace(/_/g, ' ')
+                          : '—'}
                       </dd>
                     </div>
                   </dl>
-                </section>
+                )}
 
-                {/* Stock: current stock, stock value */}
-                <section className="flex flex-col gap-2.5">
-                  <h3 className="font-label text-label-sm text-ink-muted border-b border-line pb-1.5">
-                    Stock
-                  </h3>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-body-sm">
+                {drawerTab === 'purchase' && (
+                  <div className="flex flex-col gap-4">
+                    <dl className="grid grid-cols-2 gap-4 text-body-sm">
+                      <div className="col-span-2">
+                        <dt className="text-ink-subtle font-body text-[12px]">Primary supplier</dt>
+                        <dd className="font-body text-ink mt-0.5">{purchaseSupplier || '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-subtle font-body text-[12px]">Last purchase rate</dt>
+                        <dd className="font-mono text-ink tabular-nums mt-0.5">
+                          {lastPurchaseRate !== null ? formatExactINR(lastPurchaseRate) : '—'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-subtle font-body text-[12px]">Last purchase date</dt>
+                        <dd className="font-mono text-ink tabular-nums mt-0.5">
+                          {formatShortDate(lastPurchaseDate)}
+                        </dd>
+                      </div>
+                    </dl>
+                    {rec?.supplier_options && rec.supplier_options.length > 0 && (
+                      <div className="border-t border-line pt-3">
+                        <div className="font-label text-label-sm text-ink-muted mb-2">
+                          Supplier history ({rec.supplier_options.length})
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {rec.supplier_options.slice(0, 3).map((opt) => (
+                            <div
+                              key={opt.supplier_name}
+                              className="flex items-center justify-between gap-3 text-body-sm rounded border border-line bg-surface-muted/40 px-3 py-1.5"
+                            >
+                              <span className="font-body text-ink truncate">{opt.supplier_name}</span>
+                              <span className="font-mono text-ink-muted tabular-nums whitespace-nowrap">
+                                {opt.latest_rate !== null ? formatExactINR(opt.latest_rate) : '—'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {drawerTab === 'stock' && (
+                  <dl className="grid grid-cols-2 gap-4 text-body-sm">
                     <div>
                       <dt className="text-ink-subtle font-body text-[12px]">Current stock</dt>
                       <dd
-                        className={`font-mono tabular-nums ${
+                        className={`font-mono tabular-nums mt-0.5 ${
                           drawerRow.isNegativeStock ? 'text-danger font-semibold' : 'text-ink'
                         }`}
                       >
@@ -2677,15 +2875,32 @@ export const RecommendationsPage: React.FC = () => {
                     </div>
                     <div>
                       <dt className="text-ink-subtle font-body text-[12px]">Stock value</dt>
-                      <dd className="font-mono text-ink tabular-nums">
+                      <dd className="font-mono text-ink tabular-nums mt-0.5">
                         {drawerRow.stockValue !== null ? formatWholeINR(drawerRow.stockValue) : '—'}
                       </dd>
                     </div>
+                    <div>
+                      <dt className="text-ink-subtle font-body text-[12px]">Reorder level</dt>
+                      <dd className="font-mono text-ink tabular-nums mt-0.5">
+                        {rec?.reorder_point !== undefined && rec?.reorder_point !== null
+                          ? formatQuantity(rec.reorder_point, drawerRow.unit || 'units')
+                          : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-ink-subtle font-body text-[12px]">Safety stock</dt>
+                      <dd className="font-mono text-ink tabular-nums mt-0.5">
+                        {rec?.safety_stock !== undefined && rec?.safety_stock !== null
+                          ? formatQuantity(rec.safety_stock, drawerRow.unit || 'units')
+                          : '—'}
+                      </dd>
+                    </div>
                   </dl>
-                </section>
+                )}
               </div>
-            </aside>
-          </div>
+            </div>
+          </div>,
+          document.body,
         );
       })()}
     </div>

@@ -550,6 +550,64 @@ class AnalyticsAndForecastingTests(APITestCase):
             status.HTTP_404_NOT_FOUND,
         )
 
+        # Verify server-side paginated drilldown endpoints (20 per page, no 1,000 cap, search + totals match charts)
+        self._auth_a()
+        age_page1 = self.client.get(
+            reverse('analytics-stock-ageing-products'),
+            {'bucket': 'd90_plus', 'page': 1, 'page_size': 20, 'analysis_id': run_id},
+        )
+        self.assertEqual(age_page1.status_code, status.HTTP_200_OK)
+        ap1 = age_page1.json()
+        self.assertEqual(ap1['group_total_count'], by_key['d90_plus']['product_count'])
+        self.assertEqual(ap1['group_total_value'], by_key['d90_plus']['stock_value'])
+        self.assertEqual(ap1['total'], 1057)
+        self.assertEqual(len(ap1['products']), 20)
+        self.assertEqual(ap1['total_pages'], 53)  # ceil(1057 / 20)
+
+        age_last = self.client.get(
+            reverse('analytics-stock-ageing-products'),
+            {'bucket': 'd90_plus', 'page': 53, 'page_size': 20, 'analysis_id': run_id},
+        ).json()
+        self.assertEqual(len(age_last['products']), 17)  # 1057 % 20 == 17
+
+        age_search = self.client.get(
+            reverse('analytics-stock-ageing-products'),
+            {'bucket': 'd90_plus', 'search': 'Sold 120d', 'page': 1, 'page_size': 20, 'analysis_id': run_id},
+        ).json()
+        self.assertEqual(age_search['total'], 1)
+        self.assertEqual(age_search['group_total_count'], 1057)
+        self.assertEqual(age_search['products'][0]['product_name'], 'Sold 120d Ago')
+
+        # Movement donut drilldown (> 1,000 NON_MOVING items paginated at 20 per page)
+        mv_page1 = self.client.get(
+            reverse('analytics-movement-products'),
+            {'movement': 'NON_MOVING', 'page': 1, 'page_size': 20, 'analysis_id': run_id},
+        )
+        self.assertEqual(mv_page1.status_code, status.HTTP_200_OK)
+        mp1 = mv_page1.json()
+        self.assertGreater(mp1['total'], 1000)
+        self.assertEqual(mp1['group_total_count'], mp1['total'])
+        self.assertEqual(len(mp1['products']), 20)
+        self.assertEqual(
+            self.client.get(reverse('analytics-movement-products'), {'movement': 'INVALID'}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # User B isolation on drilldowns
+        self._auth_b()
+        self.assertEqual(
+            self.client.get(
+                reverse('analytics-stock-ageing-products'), {'bucket': 'd90_plus', 'analysis_id': run_id}
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse('analytics-movement-products'), {'movement': 'NON_MOVING', 'analysis_id': run_id}
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
 
 class InventoryRiskAnalysisTests(APITestCase):
     """Comprehensive Phase 6 unit, integration, and API tests for Inventory Risk Analysis."""

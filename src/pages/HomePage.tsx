@@ -8,6 +8,7 @@ import {
   getLatestAnalyticsApi,
   getLatestReorderRecommendationsApi,
   getLatestRiskSummaryApi,
+  getMovementProductsApi,
   getReorderSummaryApi,
   getStockoutRisksApi,
   runAnalyticsApi,
@@ -16,6 +17,7 @@ import {
 } from '../api/analytics';
 import { getStoredTokens } from '../api/client';
 import { AnimatedNumber } from '../components/AnimatedNumber';
+import { ChartProductsModal } from '../components/ChartProductsModal';
 import { ChartTooltip, type ChartTooltipData } from '../components/ChartTooltip';
 import { useCompass } from '../context/CompassContext';
 import { formatAxisINR, formatCompactINR, formatExactINR, formatQuantity } from '../utils/formatters';
@@ -183,6 +185,12 @@ export const HomePage: React.FC = () => {
   const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
   const [hoveredMovementKey, setHoveredMovementKey] = useState<string | null>(null);
   const [chartTooltip, setChartTooltip] = useState<ChartTooltipData | null>(null);
+  const [movementPopup, setMovementPopup] = useState<{
+    movementKey: 'FAST_MOVING' | 'MEDIUM_MOVING' | 'SLOW_MOVING' | 'NON_MOVING';
+    label: string;
+    count: number;
+    stockValue: number | null;
+  } | null>(null);
   const [chartPeriod, setChartPeriod] = useState<'6m' | '12m' | 'all'>('6m');
   const [lineDrawNonce, setLineDrawNonce] = useState(0);
 
@@ -619,11 +627,19 @@ export const HomePage: React.FC = () => {
 
   // Product Movement donut breakdown from existing analytics summary
   const mov = summary.movement_breakdown;
-  const movementSegments = [
-    { key: 'fast', label: 'Fast', count: mov.FAST_MOVING, color: '#0F766E' },
-    { key: 'medium', label: 'Medium', count: mov.MEDIUM_MOVING, color: '#2DD4BF' },
-    { key: 'slow', label: 'Low sales', count: mov.SLOW_MOVING, color: '#B45309' },
-    { key: 'none', label: 'No sales', count: mov.NON_MOVING, color: '#9CA3AF' },
+  const movVals = summary.movement_values;
+  const movementSegments: Array<{
+    key: string;
+    movementKey: 'FAST_MOVING' | 'MEDIUM_MOVING' | 'SLOW_MOVING' | 'NON_MOVING';
+    label: string;
+    count: number;
+    stockValue: number | null;
+    color: string;
+  }> = [
+    { key: 'fast', movementKey: 'FAST_MOVING', label: 'Fast', count: mov.FAST_MOVING, stockValue: movVals?.FAST_MOVING ?? null, color: '#0F766E' },
+    { key: 'medium', movementKey: 'MEDIUM_MOVING', label: 'Medium', count: mov.MEDIUM_MOVING, stockValue: movVals?.MEDIUM_MOVING ?? null, color: '#2DD4BF' },
+    { key: 'slow', movementKey: 'SLOW_MOVING', label: 'Low sales', count: mov.SLOW_MOVING, stockValue: movVals?.SLOW_MOVING ?? null, color: '#B45309' },
+    { key: 'none', movementKey: 'NON_MOVING', label: 'No sales', count: mov.NON_MOVING, stockValue: movVals?.NON_MOVING ?? null, color: '#9CA3AF' },
   ];
   const movementTotal = movementSegments.reduce((sum, seg) => sum + seg.count, 0);
   const donutRadius = 86;
@@ -971,15 +987,15 @@ export const HomePage: React.FC = () => {
           }}
           className="animate-stagger-2 lg:col-span-8 bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0 cursor-pointer hover:border-line-strong transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
         >
-          <header className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 className="font-display text-section-title text-ink whitespace-nowrap">
+          <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+              <div className="flex items-baseline gap-2.5 min-w-0">
+                <h2 className="font-display text-section-title text-ink truncate">
                   Monthly Sales vs Purchases{periodShortLabel ? ` (${periodShortLabel})` : ''}
                 </h2>
                 {showFullPeriodGrowth && summary.sales_growth_pct !== null && (
                   <span
-                    className={`font-label text-label-sm tabular-nums whitespace-nowrap ${
+                    className={`font-label text-label-sm tabular-nums whitespace-nowrap shrink-0 ${
                       summary.sales_growth_pct >= 0 ? 'text-ok' : 'text-danger'
                     }`}
                   >
@@ -989,10 +1005,10 @@ export const HomePage: React.FC = () => {
                 )}
               </div>
               <p
-                className="font-body text-body-sm text-ink-muted"
+                className="font-body text-body-sm text-ink-muted truncate"
                 title={
                   avgMonthlySales !== null && peakMonth
-                    ? `Avg ${formatExactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatExactINR(peakMonth.sales_value, '—')})`
+                    ? `${periodText ? `${periodText} · ` : ''}Avg ${formatExactINR(avgMonthlySales, '—')}/mo · Peak ${peakMonth.label} (${formatExactINR(peakMonth.sales_value, '—')})`
                     : undefined
                 }
               >
@@ -1002,14 +1018,14 @@ export const HomePage: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex items-center gap-3 shrink-0 sm:pt-0.5">
               {periodOptions.length > 1 && (
                 <div
                   role="group"
                   aria-label="Chart time period"
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
-                  className="inline-flex items-center rounded-md border border-line bg-surface-muted p-0.5 cursor-default"
+                  className="inline-flex items-center rounded-md border border-line bg-surface-muted p-0.5 cursor-default shrink-0"
                 >
                   {periodOptions.map((opt) => {
                     const active = chartPeriod === opt.value;
@@ -1027,9 +1043,9 @@ export const HomePage: React.FC = () => {
                             setLineDrawNonce((n) => n + 1);
                           }
                         }}
-                        className={`px-2 py-0.5 rounded-[4px] font-label text-[12px] transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`w-9 py-0.5 rounded-[4px] font-label font-medium text-[12px] text-center transition-colors whitespace-nowrap cursor-pointer ${
                           active
-                            ? 'bg-surface text-ink font-medium border border-line'
+                            ? 'bg-surface text-ink border border-line'
                             : 'text-ink-muted hover:text-ink border border-transparent'
                         }`}
                       >
@@ -1039,24 +1055,28 @@ export const HomePage: React.FC = () => {
                   })}
                 </div>
               )}
-              <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
-                <span
-                  className={
-                    isLineMode
-                      ? 'w-3 h-[2.5px] rounded-full bg-[#0F766E] inline-block'
-                      : 'w-2.5 h-2.5 rounded-[2px] bg-[#0F766E] inline-block'
-                  }
-                />
+              <span className="hidden sm:inline-flex items-center gap-1.5 font-label text-label-sm text-ink whitespace-nowrap">
+                <span className="w-3 inline-flex items-center justify-center shrink-0">
+                  <span
+                    className={
+                      isLineMode
+                        ? 'w-3 h-[2.5px] rounded-full bg-[#0F766E] inline-block'
+                        : 'w-2.5 h-2.5 rounded-[2px] bg-[#0F766E] inline-block'
+                    }
+                  />
+                </span>
                 <span>Sales</span>
               </span>
-              <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
-                <span
-                  className={
-                    isLineMode
-                      ? 'w-3 h-[2.5px] rounded-full bg-[#71717A] inline-block'
-                      : 'w-2.5 h-2.5 rounded-[2px] bg-[#71717A] inline-block'
-                  }
-                />
+              <span className="hidden sm:inline-flex items-center gap-1.5 font-label text-label-sm text-ink-muted whitespace-nowrap">
+                <span className="w-3 inline-flex items-center justify-center shrink-0">
+                  <span
+                    className={
+                      isLineMode
+                        ? 'w-3 h-[2.5px] rounded-full bg-[#71717A] inline-block'
+                        : 'w-2.5 h-2.5 rounded-[2px] bg-[#71717A] inline-block'
+                    }
+                  />
+                </span>
                 <span>Purchases</span>
               </span>
               <button
@@ -1065,7 +1085,7 @@ export const HomePage: React.FC = () => {
                   e.stopPropagation();
                   navigate('insights', 'section=sales-vs-purchases');
                 }}
-                className="font-label text-label-sm text-accent hover:underline inline-flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
+                className="font-label text-label-sm text-accent hover:underline inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>Insights</span>
                 <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
@@ -1692,57 +1712,60 @@ export const HomePage: React.FC = () => {
         )}
       </section>
 
-      {/* 5. Next Recommended Action & Product Movement Donut Side by Side (Equal Height) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        {/* Next Recommended Action */}
-        <section className="animate-stagger-4 h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-5">
-          <div className="flex flex-col gap-1.5">
-            <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
-            <h2 className="font-display text-section-title text-ink whitespace-nowrap">
-              {reorder
-                ? reorder.products_requiring_reorder > 0
-                  ? 'Review Draft Reorder Plan'
-                  : 'Stock Levels Covered'
-                : 'Generate Reorder Plan'}
-            </h2>
-            <p className="font-body text-body-sm text-ink-muted">
-              {reorder ? (
-                reorder.products_requiring_reorder > 0 ? (
-                  <>
-                    {reorder.products_requiring_reorder.toLocaleString('en-IN')} products need replenishment totaling{' '}
-                    {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
-                    <span title={formatExactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}>
-                      {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}
-                    </span>
-                    ). Reviewing drafts does not place supplier orders.
-                  </>
-                ) : (
-                  'No products currently fall below their calculated reorder point in this analysis run.'
-                )
-              ) : (
-                'Run the risk and reorder engine to compute safety stock, reorder points, and draft order quantities.'
+      {/* 5. Compact Next Recommended Action Strip & Full-Width Product Movement Below */}
+      <div className="flex flex-col gap-6">
+        {/* Next Recommended Action (compact full-width strip) */}
+        <section className="animate-stagger-4 bg-surface border border-line rounded-lg px-5 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="min-w-0 flex-1 flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-label text-label-sm text-ink-muted">Next Recommended Action</span>
+              {negativeStockCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => navigate('recommendations', 'tab=check_stock')}
+                  className="font-body text-[12px] text-ink-muted hover:text-ink hover:underline transition-colors cursor-pointer"
+                >
+                  · {negativeStockCount.toLocaleString('en-IN')} stock entries need checking
+                </button>
               )}
-            </p>
-            {negativeStockCount > 0 && (
-              <button
-                type="button"
-                onClick={() => navigate('recommendations', 'tab=check_stock')}
-                className="self-start pt-1 font-body text-[12px] text-ink-muted hover:text-ink hover:underline transition-colors cursor-pointer"
-              >
-                {negativeStockCount.toLocaleString('en-IN')} stock entries need checking
-              </button>
-            )}
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-baseline gap-x-3 gap-y-0.5 min-w-0">
+              <h2 className="font-display text-section-title text-ink whitespace-nowrap shrink-0">
+                {reorder
+                  ? reorder.products_requiring_reorder > 0
+                    ? 'Review Draft Reorder Plan'
+                    : 'Stock Levels Covered'
+                  : 'Generate Reorder Plan'}
+              </h2>
+              <p className="font-body text-body-sm text-ink-muted truncate">
+                {reorder ? (
+                  reorder.products_requiring_reorder > 0 ? (
+                    <>
+                      {reorder.products_requiring_reorder.toLocaleString('en-IN')} products to order ·{' '}
+                      {reorder.total_recommended_quantity.toLocaleString('en-IN')} units (est.{' '}
+                      <span title={formatExactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}>
+                        {formatCompactINR(reorder.estimated_total_purchase_cost, 'Unavailable')}
+                      </span>
+                      ) — drafts only.
+                    </>
+                  ) : (
+                    'No products currently fall below their calculated reorder point.'
+                  )
+                ) : (
+                  'Run the risk and reorder engine to compute safety stock and draft order quantities.'
+                )}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
             {reorder ? (
               <button
                 type="button"
                 onClick={() => navigate('recommendations', 'tab=to_order')}
-                className="btn-tactile flex-1 inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
+                className="btn-tactile inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 whitespace-nowrap cursor-pointer"
               >
                 <span
-                  className="truncate"
                   title={
                     reorder.products_requiring_reorder > 0
                       ? formatExactINR(reorder.estimated_total_purchase_cost, '—')
@@ -1759,7 +1782,7 @@ export const HomePage: React.FC = () => {
                 type="button"
                 disabled={isRunningRisk}
                 onClick={() => void handleRunRiskAndReorder()}
-                className="btn-tactile flex-1 inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                className="btn-tactile inline-flex items-center justify-center px-4 py-2 rounded-md bg-ink text-surface font-label text-label-md hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
               >
                 {isRunningRisk ? 'Calculating…' : 'Run Risk & Reorder Analysis'}
               </button>
@@ -1774,14 +1797,23 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
 
-        {/* Product Movement Donut */}
+        {/* Product Movement Donut (full width, balanced) */}
         <section
           ref={donutReveal.ref}
-          className="animate-stagger-4 h-full bg-surface border border-line rounded-lg p-5 flex flex-col justify-between gap-4 min-w-0"
+          className="animate-stagger-4 bg-surface border border-line rounded-lg p-5 flex flex-col gap-4 min-w-0"
         >
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="font-display text-section-title text-ink whitespace-nowrap">Product Movement</h2>
-            <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">Sales velocity</span>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-3">
+              <h2 className="font-display text-section-title text-ink whitespace-nowrap">Product Movement</h2>
+              <span className="font-body text-body-sm text-ink-muted whitespace-nowrap">
+                Sales velocity across catalog
+              </span>
+            </div>
+            {movementTotal > 0 && (
+              <span className="font-label text-label-sm text-ink-subtle whitespace-nowrap">
+                Click any slice or category to inspect products
+              </span>
+            )}
           </div>
 
           {movementTotal === 0 ? (
@@ -1795,8 +1827,8 @@ export const HomePage: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-6 min-w-0">
-              <div className="relative w-[220px] h-[220px] shrink-0">
+            <div className="flex flex-col md:flex-row items-center gap-8 min-w-0">
+              <div className="relative w-[200px] h-[200px] shrink-0 md:ml-2">
                 <svg
                   viewBox="0 0 220 220"
                   className="w-full h-full -rotate-90"
@@ -1837,12 +1869,36 @@ export const HomePage: React.FC = () => {
                           strokeDasharray={`${arc.len} ${donutCircumference}`}
                           strokeDashoffset={arc.offset}
                           opacity={hoveredMovementKey === null || hoveredMovementKey === arc.key ? 1 : 0.45}
-                          className="transition-all duration-150 cursor-default"
+                          className="transition-all duration-150 cursor-pointer outline-none"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${arc.label}: ${arc.count.toLocaleString('en-IN')} products (${arc.sharePct.toFixed(1)}%). Click to view list.`}
+                          onClick={() => {
+                            setChartTooltip(null);
+                            setMovementPopup({
+                              movementKey: arc.movementKey,
+                              label: arc.label,
+                              count: arc.count,
+                              stockValue: arc.stockValue,
+                            });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setChartTooltip(null);
+                              setMovementPopup({
+                                movementKey: arc.movementKey,
+                                label: arc.label,
+                                count: arc.count,
+                                stockValue: arc.stockValue,
+                              });
+                            }
+                          }}
                           onMouseEnter={(e) => {
                             setHoveredMovementKey(arc.key);
                             setChartTooltip({
                               title: arc.label,
-                              subtitle: `${arc.sharePct.toFixed(1)}% of products`,
+                              subtitle: `${arc.sharePct.toFixed(1)}% of products · Click to view`,
                               x: e.clientX,
                               y: e.clientY,
                               rows: [
@@ -1852,6 +1908,14 @@ export const HomePage: React.FC = () => {
                                   dotColor: arc.color,
                                   highlight: true,
                                 },
+                                ...(arc.stockValue !== null
+                                  ? [
+                                      {
+                                        label: 'Stock value',
+                                        value: formatCompactINR(arc.stockValue),
+                                      },
+                                    ]
+                                  : []),
                               ],
                             });
                           }}
@@ -1877,51 +1941,85 @@ export const HomePage: React.FC = () => {
                 </div>
               </div>
 
-              <ul className="w-full flex-1 min-w-0 flex flex-col gap-2.5">
+              <ul className="w-full flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {movementArcs.map((seg) => (
-                  <li
-                    key={seg.key}
-                    onMouseEnter={(e) => {
-                      setHoveredMovementKey(seg.key);
-                      setChartTooltip({
-                        title: seg.label,
-                        subtitle: `${seg.sharePct.toFixed(1)}% of products`,
-                        x: e.clientX,
-                        y: e.clientY,
-                        rows: [
-                          {
-                            label: 'Products',
-                            value: seg.count.toLocaleString('en-IN'),
-                            dotColor: seg.color,
-                            highlight: true,
-                          },
-                        ],
-                      });
-                    }}
-                    onMouseMove={(e) => {
-                      setChartTooltip((prev) =>
-                        prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
-                      );
-                    }}
-                    onMouseLeave={() => {
-                      setHoveredMovementKey(null);
-                      setChartTooltip(null);
-                    }}
-                    className={`flex items-center justify-between gap-3 rounded px-1.5 py-0.5 transition-colors cursor-default ${
-                      hoveredMovementKey === seg.key ? 'bg-surface-muted' : ''
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: seg.color }}
-                      />
-                      <span className="font-label text-label-sm text-ink truncate">{seg.label}</span>
-                    </span>
-                    <span className="inline-flex items-baseline gap-2 shrink-0 tabular-nums font-mono text-[12px]">
-                      <span className="text-ink font-medium">{seg.count.toLocaleString('en-IN')}</span>
-                      <span className="text-ink-muted w-11 text-right">{seg.sharePct.toFixed(1)}%</span>
-                    </span>
+                  <li key={seg.key}>
+                    <button
+                      type="button"
+                      disabled={seg.count === 0}
+                      onClick={() => {
+                        setChartTooltip(null);
+                        setMovementPopup({
+                          movementKey: seg.movementKey,
+                          label: seg.label,
+                          count: seg.count,
+                          stockValue: seg.stockValue,
+                        });
+                      }}
+                      onMouseEnter={(e) => {
+                        setHoveredMovementKey(seg.key);
+                        setChartTooltip({
+                          title: seg.label,
+                          subtitle: `${seg.sharePct.toFixed(1)}% of products · Click to view`,
+                          x: e.clientX,
+                          y: e.clientY,
+                          rows: [
+                            {
+                              label: 'Products',
+                              value: seg.count.toLocaleString('en-IN'),
+                              dotColor: seg.color,
+                              highlight: true,
+                            },
+                            ...(seg.stockValue !== null
+                              ? [
+                                  {
+                                    label: 'Stock value',
+                                    value: formatCompactINR(seg.stockValue),
+                                  },
+                                ]
+                              : []),
+                          ],
+                        });
+                      }}
+                      onMouseMove={(e) => {
+                        setChartTooltip((prev) =>
+                          prev ? { ...prev, x: e.clientX, y: e.clientY } : null,
+                        );
+                      }}
+                      onMouseLeave={() => {
+                        setHoveredMovementKey(null);
+                        setChartTooltip(null);
+                      }}
+                      className={`w-full text-left flex items-center justify-between gap-3 rounded-lg border px-4 py-3 transition-colors ${
+                        seg.count === 0
+                          ? 'opacity-50 cursor-not-allowed border-line bg-surface'
+                          : hoveredMovementKey === seg.key
+                            ? 'border-ink/25 bg-surface-muted cursor-pointer'
+                            : 'border-line bg-surface hover:bg-surface-muted/60 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: seg.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-label text-label-md text-ink truncate">{seg.label}</div>
+                          <div className="font-body text-[12px] text-ink-muted tabular-nums">
+                            {seg.sharePct.toFixed(1)}% of catalog
+                            {seg.stockValue !== null ? ` · ${formatCompactINR(seg.stockValue)}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-[15px] font-semibold text-ink tabular-nums">
+                          {seg.count.toLocaleString('en-IN')}
+                        </span>
+                        <span className="material-symbols-outlined text-[16px] text-ink-subtle" aria-hidden="true">
+                          chevron_right
+                        </span>
+                      </div>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -1929,6 +2027,28 @@ export const HomePage: React.FC = () => {
           )}
         </section>
       </div>
+
+      <ChartProductsModal
+        open={movementPopup !== null}
+        title={movementPopup ? `Product Movement — ${movementPopup.label}` : ''}
+        subtitle={
+          summary.sales_start_date && summary.sales_end_date
+            ? `Sales velocity across ${summary.sales_start_date} – ${summary.sales_end_date}`
+            : undefined
+        }
+        expectedCount={movementPopup?.count}
+        expectedValue={movementPopup?.stockValue ?? null}
+        onClose={() => setMovementPopup(null)}
+        fetchPage={({ search, page, pageSize }) =>
+          getMovementProductsApi({
+            movement: movementPopup!.movementKey,
+            search,
+            page,
+            page_size: pageSize,
+            analysis_id: analytics?.analysis_id ?? undefined,
+          })
+        }
+      />
 
       <ChartTooltip data={chartTooltip} />
     </div>

@@ -365,6 +365,14 @@ def compute_business_analytics(loaded: LoadedBusinessData) -> dict[str, Any]:
         if prev_half_sum > 0:
             sales_growth_pct = _round_float(((curr_half_sum - prev_half_sum) / prev_half_sum) * 100, 1)
 
+    movement_values = {'FAST_MOVING': 0.0, 'MEDIUM_MOVING': 0.0, 'SLOW_MOVING': 0.0, 'NON_MOVING': 0.0}
+    for p_item in product_items:
+        mv = p_item.get('movement_class')
+        sv = p_item.get('stock_value')
+        if mv in movement_values and sv is not None and math.isfinite(float(sv)):
+            movement_values[mv] += float(sv)
+    movement_values = {k: round(v, 2) for k, v in movement_values.items()}
+
     summary = {
         'total_sales_value': _round_float(total_sales_val),
         'total_sales_quantity': _round_float(total_sales_qty),
@@ -382,6 +390,7 @@ def compute_business_analytics(loaded: LoadedBusinessData) -> dict[str, Any]:
         'active_products': active_products_count,
         'inactive_products': zero_sales_count,
         'movement_breakdown': movement_counts,
+        'movement_values': movement_values,
         'stock_snapshot_date': latest_stock_date.strftime('%Y-%m-%d') if latest_stock_date is not None else None,
         'stock_products_count': len(with_stock),
         'total_stock_units': _round_float(total_stock_units),
@@ -431,6 +440,46 @@ def compute_business_analytics(loaded: LoadedBusinessData) -> dict[str, Any]:
     }
 
 
+def _ageing_bucket_for_product(prod: dict[str, Any], ref_date: date_type) -> tuple[int, int | None, bool] | None:
+    """
+    Classify one product into its stock ageing bucket relative to `ref_date`.
+    Returns `(bucket_index, days_since_last_sale_or_None, is_never_sold)`, or None if stock <= 0 / missing.
+    """
+    raw_qty = prod.get('current_stock')
+    if raw_qty is None:
+        return None
+    try:
+        qty = float(raw_qty)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(qty) or qty <= 0:
+        return None
+
+    last_sale_str = prod.get('last_sale_date')
+    if last_sale_str:
+        last_sale_dt = date_type.fromisoformat(str(last_sale_str)[:10])
+        days = max(0, (ref_date - last_sale_dt).days)
+        if days <= 30:
+            return 0, days, False
+        if days <= 60:
+            return 1, days, False
+        if days <= 90:
+            return 2, days, False
+        return 3, days, False
+    return 3, None, True
+
+
+def _finite_stock_value(prod: dict[str, Any]) -> float | None:
+    raw_val = prod.get('stock_value')
+    if raw_val is None:
+        return None
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
 def compute_stock_ageing(report: dict[str, Any]) -> dict[str, Any]:
     """
     Bucket all positive-stock products by days since last sale relative to the
@@ -476,32 +525,10 @@ def compute_stock_ageing(report: dict[str, Any]) -> dict[str, Any]:
     total_stock_value = 0.0
 
     for prod in report.get('products') or []:
-        raw_qty = prod.get('current_stock')
-        if raw_qty is None:
+        classified = _ageing_bucket_for_product(prod, ref_date)
+        if classified is None:
             continue
-        try:
-            qty = float(raw_qty)
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(qty) or qty <= 0:
-            continue
-
-        last_sale_str = prod.get('last_sale_date')
-        is_never_sold = False
-        if last_sale_str:
-            last_sale_dt = date_type.fromisoformat(str(last_sale_str)[:10])
-            days = max(0, (ref_date - last_sale_dt).days)
-            if days <= 30:
-                idx = 0
-            elif days <= 60:
-                idx = 1
-            elif days <= 90:
-                idx = 2
-            else:
-                idx = 3
-        else:
-            idx = 3
-            is_never_sold = True
+        idx, _days, is_never_sold = classified
 
         bucket = buckets[idx]
         bucket['product_count'] += 1
@@ -509,22 +536,14 @@ def compute_stock_ageing(report: dict[str, Any]) -> dict[str, Any]:
         if is_never_sold:
             bucket['never_sold_count'] += 1
 
-        raw_val = prod.get('stock_value')
-        if raw_val is None:
+        val = _finite_stock_value(prod)
+        if val is not None:
+            pos_val = max(0.0, val)
+            bucket['stock_value'] += pos_val
+            total_stock_value += pos_val
+        else:
             bucket['missing_value_count'] += 1
             total_missing_value += 1
-        else:
-            try:
-                val = float(raw_val)
-            except (TypeError, ValueError):
-                val = float('nan')
-            if math.isfinite(val):
-                pos_val = max(0.0, val)
-                bucket['stock_value'] += pos_val
-                total_stock_value += pos_val
-            else:
-                bucket['missing_value_count'] += 1
-                total_missing_value += 1
 
     for b in buckets:
         b['stock_value'] = round(b['stock_value'], 2)
@@ -537,4 +556,168 @@ def compute_stock_ageing(report: dict[str, Any]) -> dict[str, Any]:
         'total_missing_value': total_missing_value,
         'has_any_value': any(b['stock_value'] > 0 for b in buckets),
         'buckets': buckets,
+    }
+
+
+def _paginate_product_drilldown(
+    matched_rows: list[dict[str, Any]],
+    search: str,
+    page: int,
+    page_size: int,
+    value_clip_zero: bool = False,
+) -> dict[str, Any]:
+    """Compute exact full-group totals, filter by search, and paginate server-side (no 1,000 cap)."""
+    group_total_count = len(matched_rows)
+    group_total_value = 0.0
+    missing_value_count = 0
+    for row in matched_rows:
+        val = row.get('stock_value')
+        if val is None or not math.isfinite(float(val)):
+            missing_value_count += 1
+        else:
+            group_total_value += max(0.0, float(val)) if value_clip_zero else float(val)
+
+    q = (search or '').strip().lower()
+    if q:
+        filtered = [
+            r for r in matched_rows
+            if q in str(r.get('product_name', '')).lower()
+            or (r.get('product_code') and q in str(r['product_code']).lower())
+        ]
+    else:
+        filtered = matched_rows
+
+    filtered.sort(
+        key=lambda r: (
+            r.get('stock_value') is None,
+            -(float(r['stock_value']) if r.get('stock_value') is not None else 0.0),
+            str(r.get('product_name') or ''),
+        )
+    )
+
+    filtered_total = len(filtered)
+    filtered_value = 0.0
+    for row in filtered:
+        val = row.get('stock_value')
+        if val is not None and math.isfinite(float(val)):
+            filtered_value += max(0.0, float(val)) if value_clip_zero else float(val)
+
+    total_pages = max(1, math.ceil(filtered_total / max(page_size, 1)))
+    safe_page = max(1, min(page, total_pages))
+    start_idx = (safe_page - 1) * page_size
+    page_rows = filtered[start_idx : start_idx + page_size]
+
+    return {
+        'group_total_count': group_total_count,
+        'group_total_value': round(group_total_value, 2),
+        'missing_value_count': missing_value_count,
+        'total': filtered_total,
+        'filtered_value': round(filtered_value, 2),
+        'page': safe_page,
+        'page_size': page_size,
+        'total_pages': total_pages,
+        'products': page_rows,
+    }
+
+
+def query_stock_ageing_products(
+    report: dict[str, Any],
+    bucket_key: str,
+    search: str = '',
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """Return server-side paginated positive-stock products for a Stuck stock ageing bar."""
+    bucket_index_map = {
+        'd0_30': (0, '0-30 days'),
+        'd31_60': (1, '31-60 days'),
+        'd61_90': (2, '61-90 days'),
+        'd90_plus': (3, '90+ days'),
+    }
+    target_idx, label = bucket_index_map[bucket_key]
+
+    summary = report.get('summary') or {}
+    snap_str = summary.get('stock_snapshot_date') or (report.get('inventory_summary') or {}).get('snapshot_date')
+    if not snap_str:
+        return {
+            'has_stock_snapshot': False,
+            'snapshot_date': None,
+            'bucket': bucket_key,
+            'label': label,
+            **_paginate_product_drilldown([], search, page, page_size, value_clip_zero=True),
+        }
+
+    ref_date = date_type.fromisoformat(str(snap_str)[:10])
+    matched: list[dict[str, Any]] = []
+    for prod in report.get('products') or []:
+        classified = _ageing_bucket_for_product(prod, ref_date)
+        if classified is None:
+            continue
+        idx, days, is_never_sold = classified
+        if idx != target_idx:
+            continue
+        val = _finite_stock_value(prod)
+        matched.append({
+            'product_id': prod.get('product_id'),
+            'product_code': prod.get('product_code'),
+            'product_name': prod.get('product_name'),
+            'category': prod.get('category'),
+            'unit': prod.get('unit'),
+            'current_stock': prod.get('current_stock'),
+            'stock_value': round(max(0.0, val), 2) if val is not None else None,
+            'last_sale_date': prod.get('last_sale_date'),
+            'days_since_last_sale': days,
+            'is_never_sold': is_never_sold,
+            'movement_class': prod.get('movement_class'),
+        })
+
+    return {
+        'has_stock_snapshot': True,
+        'snapshot_date': ref_date.isoformat(),
+        'bucket': bucket_key,
+        'label': label,
+        **_paginate_product_drilldown(matched, search, page, page_size, value_clip_zero=True),
+    }
+
+
+def query_movement_products(
+    report: dict[str, Any],
+    movement_key: str,
+    search: str = '',
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """Return server-side paginated products for a Product Movement donut segment/legend."""
+    label_map = {
+        'FAST_MOVING': 'Fast',
+        'MEDIUM_MOVING': 'Medium',
+        'SLOW_MOVING': 'Low sales',
+        'NON_MOVING': 'No sales',
+    }
+    label = label_map[movement_key]
+    summary = report.get('summary') or {}
+    snap_str = summary.get('stock_snapshot_date') or (report.get('inventory_summary') or {}).get('snapshot_date')
+
+    matched: list[dict[str, Any]] = []
+    for prod in report.get('products') or []:
+        if prod.get('movement_class') != movement_key:
+            continue
+        val = _finite_stock_value(prod)
+        matched.append({
+            'product_id': prod.get('product_id'),
+            'product_code': prod.get('product_code'),
+            'product_name': prod.get('product_name'),
+            'category': prod.get('category'),
+            'unit': prod.get('unit'),
+            'current_stock': prod.get('current_stock'),
+            'stock_value': round(val, 2) if val is not None else None,
+            'last_sale_date': prod.get('last_sale_date'),
+            'movement_class': prod.get('movement_class'),
+        })
+
+    return {
+        'snapshot_date': str(snap_str)[:10] if snap_str else None,
+        'movement': movement_key,
+        'label': label,
+        **_paginate_product_drilldown(matched, search, page, page_size, value_clip_zero=False),
     }
