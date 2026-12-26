@@ -1,5 +1,6 @@
 """Comprehensive tests for COMPASS Phase 4 data ingestion, cleaning, APIs, and Neon DB persistence."""
 
+from datetime import date
 from decimal import Decimal
 import io
 import tempfile
@@ -432,3 +433,46 @@ class IngestionPipelineTests(APITestCase):
         st_clean_preview = st_resp.json()['preview']['cleaned_preview']
         self.assertIn('inwards_quantity', st_clean_preview['headers'])
         self.assertIn('outwards_quantity', st_clean_preview['headers'])
+
+    def test_8_tally_stock_defaults_to_sales_end_date(self):
+        self._auth_a()
+        sales_csv = SimpleUploadedFile(
+            'sales_sep.csv',
+            b'Date,Product,Quantity,Rate,Value\n2026-04-01,CEAT 90-90-12 ZOOM D TL,1,974.58,974.58\n2026-09-30,TVS 275-18 525 FRONT,2,750,1500\n',
+            content_type='text/csv',
+        )
+        s_resp = self.client.post(self.upload_url, {'file': sales_csv, 'dataset_type': 'sales'}, format='multipart')
+        self.assertEqual(s_resp.status_code, status.HTTP_201_CREATED)
+        s_batch_id = s_resp.json()['batch']['batch_id']
+        s_proc = self.client.post(reverse('ingestion-batch-process', kwargs={'batch_id': s_batch_id}))
+        self.assertEqual(s_proc.status_code, status.HTTP_200_OK)
+
+        stock_bytes = _build_xlsx_bytes([
+            ['Stock Group Summary', None, None, None, None, None, None],
+            ['1-Sep-26 to 30-Sep-26', None, None, None, None, None, None],
+            ['Particulars', 'Inwards', None, 'Outwards', None, 'Closing Balance', None],
+            [None, 'Quantity', 'Value', 'Quantity', 'Value', 'Quantity', 'Value'],
+            ['TVS 275-18 525 FRONT', '5', '3000', '2', '1500', '3', '1800'],
+            ['Grand Total', '5', '3000', '2', '1500', '3', '1800'],
+        ])
+        st_resp = self.client.post(
+            self.upload_url,
+            {
+                'file': SimpleUploadedFile(
+                    'sep_stock_musab.xlsx',
+                    stock_bytes,
+                    content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                ),
+                'dataset_type': 'stock',
+            },
+            format='multipart',
+        )
+        self.assertEqual(st_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(st_resp.json()['preview']['cleaned_preview']['rows'][0]['stock_date'], '2026-09-30')
+
+        st_batch_id = st_resp.json()['batch']['batch_id']
+        st_proc = self.client.post(reverse('ingestion-batch-process', kwargs={'batch_id': st_batch_id}))
+        self.assertEqual(st_proc.status_code, status.HTTP_200_OK)
+
+        rec = StockRecord.objects.get(batch_id=st_batch_id)
+        self.assertEqual(rec.stock_date, date(2026, 9, 30))

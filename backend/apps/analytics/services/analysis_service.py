@@ -156,11 +156,27 @@ def execute_analytics_and_forecasting(
     sales_batch_id: int | None = None,
     purchase_batch_id: int | None = None,
     stock_batch_id: int | None = None,
+    analysis_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Load business-isolated PROCESSED records, compute Pandas analytics, run & validate
     all 5 forecasting approaches per product, and persist results atomically to PostgreSQL.
+    When `analysis_id` is supplied, updates that existing AnalysisRun atomically in-place.
     """
+    if analysis_id is not None:
+        existing_run = AnalysisRun.objects.filter(business=business, analysis_id=analysis_id).first()
+        if existing_run is None:
+            raise AnalyticsInputError(
+                f'AnalysisRun #{analysis_id} was not found for your business.',
+                status_code=404,
+            )
+        if sales_batch_id is None:
+            sales_batch_id = existing_run.sales_batch_id
+        if purchase_batch_id is None:
+            purchase_batch_id = existing_run.purchase_batch_id
+        if stock_batch_id is None:
+            stock_batch_id = existing_run.stock_batch_id
+
     loaded = load_business_datasets(
         business,
         sales_batch_id=sales_batch_id,
@@ -180,15 +196,28 @@ def execute_analytics_and_forecasting(
     )
 
     with transaction.atomic():
-        run = AnalysisRun.objects.create(
-            business=business,
-            sales_batch=loaded.sales_batch,
-            purchase_batch=loaded.purchase_batch,
-            stock_batch=loaded.stock_batch,
-            status='COMPLETED',
-            started_at=started_at,
-            completed_at=completed_at,
-        )
+        if analysis_id is not None:
+            run = AnalysisRun.objects.select_for_update().get(analysis_id=analysis_id, business=business)
+            run.sales_batch = loaded.sales_batch
+            run.purchase_batch = loaded.purchase_batch
+            run.stock_batch = loaded.stock_batch
+            run.status = 'COMPLETED'
+            run.started_at = started_at
+            run.completed_at = completed_at
+            run.save(update_fields=['sales_batch', 'purchase_batch', 'stock_batch', 'status', 'started_at', 'completed_at'])
+            AnalyticsSummary.objects.filter(analysis=run).delete()
+            DemandForecast.objects.filter(analysis=run).delete()
+            ModelMetric.objects.filter(analysis=run).delete()
+        else:
+            run = AnalysisRun.objects.create(
+                business=business,
+                sales_batch=loaded.sales_batch,
+                purchase_batch=loaded.purchase_batch,
+                stock_batch=loaded.stock_batch,
+                status='COMPLETED',
+                started_at=started_at,
+                completed_at=completed_at,
+            )
 
         AnalyticsSummary.objects.create(
             analysis=run,

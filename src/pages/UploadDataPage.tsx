@@ -385,6 +385,7 @@ export const UploadDataPage: React.FC = () => {
   const [importedCustomCount, setImportedCustomCount] = useState<number | null>(null);
   const [isProcessingData, setIsProcessingData] = useState(false);
   const [processedSummaries, setProcessedSummaries] = useState<ProcessBatchSummary[]>([]);
+  const [uniqueProductsCount, setUniqueProductsCount] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -399,6 +400,7 @@ export const UploadDataPage: React.FC = () => {
     if (!fileList || fileList.length === 0) return;
     setUploadError(null);
     setProcessedSummaries([]);
+    setUniqueProductsCount(null);
 
     const incoming = Array.from(fileList);
     const invalid = incoming.find((f) => !/\.(csv|xlsx|xls)$/i.test(f.name));
@@ -610,8 +612,12 @@ export const UploadDataPage: React.FC = () => {
 
     setUploadError(null);
     try {
+      const orderRank: Record<DatasetTypeSlug, number> = { sales: 0, purchase: 1, stock: 2 };
+      const orderedPending = [...pendingBatches].sort(
+        (a, b) => (orderRank[a.datasetType] ?? 9) - (orderRank[b.datasetType] ?? 9),
+      );
       const summaries: ProcessBatchSummary[] = [];
-      for (const entry of pendingBatches) {
+      for (const entry of orderedPending) {
         if (!entry.batch) continue;
         const res = await processBatchApi(entry.batch.batch_id);
         summaries.push(res.summary);
@@ -642,6 +648,9 @@ export const UploadDataPage: React.FC = () => {
           ...(purchaseBatchId ? { purchase_batch_id: purchaseBatchId } : {}),
           ...(stockBatchId ? { stock_batch_id: stockBatchId } : {}),
         });
+        if (typeof analysisRes?.summary?.unique_products === 'number') {
+          setUniqueProductsCount(analysisRes.summary.unique_products);
+        }
         if (analysisRes.has_analysis && analysisRes.forecasting_overview) {
           forecastNote = ` · ${analysisRes.forecasting_overview.products_forecasted} SKU forecasts computed.`;
           if (analysisRes.analysis_id) {
@@ -790,7 +799,9 @@ export const UploadDataPage: React.FC = () => {
         .filter((s) => s.dataset_type === 'Stock')
         .reduce((acc, s) => acc + s.inserted_rows, 0);
       const totalInserted = salesCount + purchaseCount + stockCount;
-      const totalProducts = processedSummaries.reduce((acc, s) => acc + s.products_created + s.products_matched, 0);
+      const totalProducts =
+        uniqueProductsCount ??
+        processedSummaries.reduce((max, s) => Math.max(max, s.products_created + s.products_matched), 0);
       const totalSkipped = processedSummaries.reduce((acc, s) => acc + s.skipped_invalid_rows, 0);
 
       return {
@@ -833,7 +844,7 @@ export const UploadDataPage: React.FC = () => {
       atRisk: atRiskCount || 8,
       reorderValue: totalReorderValue > 0 ? formatINR(totalReorderValue) : '₹ 3,39,950',
     };
-  }, [importedCustomCount, processedSummaries, skus]);
+  }, [importedCustomCount, processedSummaries, skus, uniqueProductsCount]);
 
   return (
     <div className="min-h-screen bg-rail text-ink font-body antialiased flex flex-col items-center justify-center px-4 py-6 lg:px-6">
@@ -1467,12 +1478,16 @@ export const UploadDataPage: React.FC = () => {
               </h2>
               <p className="font-body text-body-md text-ink-muted text-pretty">
                 {completionStats.isBackend
-                  ? `${completionStats.totalInserted} clean records for ${company.name} have been validated and saved.`
+                  ? `${completionStats.totalInserted} clean records across ${completionStats.skuCount.toLocaleString('en-IN')} unique products for ${company.name} have been validated and saved.`
                   : `Oct 2026 records for ${company.name} have been cleaned, mapped, and scored across all ${completionStats.skuCount} active SKUs.`}
               </p>
             </div>
 
-            <div className="w-full max-w-[540px] grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+            <div
+              className={`w-full ${
+                completionStats.isBackend ? 'max-w-[680px] grid-cols-2 sm:grid-cols-4' : 'max-w-[540px] grid-cols-1 sm:grid-cols-3'
+              } grid gap-3 text-left`}
+            >
               <div className="border border-line rounded-lg bg-surface-muted p-3.5">
                 <div className="font-mono text-section-title text-ink font-semibold tabular-nums">
                   {completionStats.salesRows}
@@ -1497,6 +1512,14 @@ export const UploadDataPage: React.FC = () => {
                   {completionStats.isBackend ? 'Stock rows' : 'At-risk SKUs flagged'}
                 </div>
               </div>
+              {completionStats.isBackend && (
+                <div className="border border-line rounded-lg bg-surface-muted p-3.5">
+                  <div className="font-mono text-section-title text-accent font-semibold tabular-nums">
+                    {completionStats.skuCount.toLocaleString('en-IN')}
+                  </div>
+                  <div className="font-body text-label-sm text-ink-muted">Unique products</div>
+                </div>
+              )}
             </div>
 
             {completionStats.isBackend && (

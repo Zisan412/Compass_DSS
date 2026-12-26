@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 import pandas as pd
 
@@ -86,6 +87,38 @@ def _to_date(val: Any, fallback: date_type | None = None) -> date_type | None:
     return fallback
 
 
+def _resolve_default_stock_snapshot_date(
+    business: Business,
+    fallback_date: date_type | None = None,
+) -> date_type:
+    """Default undated Tally/flat stock snapshots to the business's latest processed sales end date."""
+    latest_sales_batch = (
+        UploadBatch.objects.filter(
+            business=business,
+            dataset_type=UploadBatch.DatasetType.SALES,
+            status='PROCESSED',
+        )
+        .order_by('-uploaded_at', '-batch_id')
+        .first()
+    )
+    if latest_sales_batch is not None:
+        batch_max = (
+            SalesRecord.objects.filter(business=business, batch=latest_sales_batch)
+            .aggregate(max_date=Max('sale_date'))['max_date']
+        )
+        if batch_max is not None:
+            return batch_max
+
+    any_sales_max = (
+        SalesRecord.objects.filter(business=business)
+        .aggregate(max_date=Max('sale_date'))['max_date']
+    )
+    if any_sales_max is not None:
+        return any_sales_max
+
+    return fallback_date or timezone.localdate()
+
+
 def _run_processor(dataset_type: str, raw_df: pd.DataFrame, snapshot_date: date_type | None = None) -> ProcessedDatasetResult:
     if dataset_type == UploadBatch.DatasetType.SALES:
         return process_sales_dataframe(raw_df)
@@ -131,7 +164,12 @@ def load_or_build_batch_preview(batch: UploadBatch) -> dict[str, Any] | None:
     if not saved_file:
         return None
     raw_df = read_raw_tabular_file(saved_file)
-    result = _run_processor(batch.dataset_type, raw_df, snapshot_date=batch.uploaded_at.date())
+    snap_dt = (
+        _resolve_default_stock_snapshot_date(batch.business, fallback_date=batch.uploaded_at.date())
+        if batch.dataset_type == UploadBatch.DatasetType.STOCK
+        else None
+    )
+    result = _run_processor(batch.dataset_type, raw_df, snapshot_date=snap_dt)
     return build_preview_payload(result)
 
 
@@ -144,7 +182,12 @@ def create_upload_batch_and_preview(business: Business, uploaded_file, raw_datas
     validate_uploaded_file(uploaded_file)
 
     raw_df = read_raw_tabular_file(uploaded_file)
-    result = _run_processor(dataset_type, raw_df, snapshot_date=timezone.localdate())
+    snap_dt = (
+        _resolve_default_stock_snapshot_date(business, fallback_date=timezone.localdate())
+        if dataset_type == UploadBatch.DatasetType.STOCK
+        else None
+    )
+    result = _run_processor(dataset_type, raw_df, snapshot_date=snap_dt)
 
     with transaction.atomic():
         batch = UploadBatch.objects.create(
@@ -284,7 +327,12 @@ def process_upload_batch(business: Business, batch_id: int) -> dict[str, Any]:
             raise FileParseError('Original uploaded file for this batch could not be located.')
 
         raw_df = read_raw_tabular_file(saved_file)
-        result = _run_processor(batch.dataset_type, raw_df, snapshot_date=batch.uploaded_at.date())
+        snap_dt = (
+            _resolve_default_stock_snapshot_date(business, fallback_date=batch.uploaded_at.date())
+            if batch.dataset_type == UploadBatch.DatasetType.STOCK
+            else None
+        )
+        result = _run_processor(batch.dataset_type, raw_df, snapshot_date=snap_dt)
         valid_df = result.valid_df
 
         if valid_df.empty:
@@ -339,7 +387,7 @@ def process_upload_batch(business: Business, batch_id: int) -> dict[str, Any]:
 
         elif batch.dataset_type == UploadBatch.DatasetType.STOCK:
             records = []
-            fallback_date = batch.uploaded_at.date()
+            fallback_date = snap_dt or batch.uploaded_at.date()
             for _, row in valid_df.iterrows():
                 pkey = str(row.get('product_key') or _normalize_name_key(str(row['product_name'])))
                 prod = product_map[pkey]
@@ -359,6 +407,13 @@ def process_upload_batch(business: Business, batch_id: int) -> dict[str, Any]:
         batch.status = 'PROCESSED'
         batch.row_count = inserted_rows
         batch.save(update_fields=['status', 'row_count'])
+
+    if batch.dataset_type == UploadBatch.DatasetType.STOCK:
+        # Refresh sidecar preview so stock_date reflects the resolved sales end date
+        preview = build_preview_payload(result)
+        sidecar = _preview_sidecar_path(business.business_id, batch.batch_id)
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        sidecar.write_text(json.dumps(preview, default=str), encoding='utf-8')
 
     return {
         'batch_id': batch.batch_id,
